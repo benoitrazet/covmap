@@ -32,7 +32,7 @@ detecting when either side has changed underneath the mapping.
 
 ## Status
 
-**v0.4 — experimental.** The CLI surface and on-disk format are
+**Experimental.** The CLI surface and on-disk format are
 stable enough to use day-to-day but may change before 1.0. Cooperative
 single-writer assumed; concurrent writers from multiple processes are
 not supported.
