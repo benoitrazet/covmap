@@ -453,9 +453,11 @@ covmap/
   Cargo.toml
   LICENSE
   README.md
-  DEVELOPER.md         # how to evolve covmap (six-artifact consistency contract)
+  DEVELOPER.md         # how to evolve covmap (seven-artifact consistency contract)
+  VERSION.md           # version-request process and status convention
   SKILL.md             # agent-facing workflow guide
   GLOSSARY.md          # cross-cutting vocabulary index
+  version/             # consolidated request lists by release
   src/                 # Rust implementation (incl. unit tests)
   theory/main.tex      # mathematical foundation
   tutorial/            # guided end-to-end tour (run_tutorial.sh is an integration test)
@@ -483,10 +485,10 @@ fixture-based tasks for evaluating how well an agent drives covmap.
 
 ## Contributing / evolving covmap
 
-covmap is described by six artifacts that must be kept consistent with
+covmap evolves through seven artifacts that must be kept consistent with
 each other — theory, requirements, implementation + tests, skill, and
-tutorial, plus the cross-cutting glossary. Any change to one must be
-reconciled across the rest.
+tutorial, plus the cross-cutting glossary and version request record. Any
+change to one must be reconciled across the rest.
 [`DEVELOPER.md`](DEVELOPER.md) is the contract: propagation rules by
 change type, the gates to run, and the definition of done. Agents should
 also read [`AGENT.md`](AGENT.md).

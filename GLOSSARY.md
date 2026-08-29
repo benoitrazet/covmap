@@ -1,11 +1,11 @@
 # covmap — Glossary
 
-This glossary serves covmap's six-artifact consistency contract by keeping
-terms aligned across theory, requirements, implementation, skill, and
-tutorial. Its entries are drawn from and tagged by the three primary
-technical sources. Definitions are kept short and cross-referenced; where
-a term is defined precisely in the theory, the wording here is the informal
-gloss.
+This glossary serves covmap's seven-artifact consistency contract by keeping
+terms aligned across theory, requirements, implementation, skill, tutorial,
+and version request records. Its entries are drawn from and tagged by the
+three primary technical sources. Definitions are kept short and
+cross-referenced; where a term is defined precisely in the theory, the wording
+here is the informal gloss.
 
 The source tags are:
 **[T]** theory · **[R]** requirements · **[S]** source. Entries are

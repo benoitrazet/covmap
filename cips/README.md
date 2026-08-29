@@ -14,9 +14,10 @@ its own review, or touches the model rather than just the implementation.
 
 A cip is **not** an implemented feature. It is a design under discussion or
 accepted-but-not-yet-built. Landing the feature it describes is a separate step
-governed by the six-artifact consistency contract in
+governed by the seven-artifact consistency contract in
 [`../DEVELOPER.md`](../DEVELOPER.md): a change is not done until it is reconciled
-across theory, requirements, implementation, skill, tutorial, and glossary.
+across theory, requirements, implementation, skill, tutorial, glossary, and
+version request tracking.
 Each cip should end with a **landing checklist** naming that fallout, so the
 gap between "design accepted" and "feature shipped" is explicit.
 
@@ -24,12 +25,12 @@ Rough stages a proposal moves through:
 
 1. **Draft** — under active design; the API and model are still changing.
 2. **Accepted** — the design is settled and ready to implement.
-3. **Landed** — the feature has been built and reconciled across all six
+3. **Landed** — the feature has been built and reconciled across all seven
    artifacts; the cip stays as the historical design record.
 
 Keep both the proposal and its index entry at **Accepted** throughout
 implementation and review. Change them to **Landed** only as part of the final
-landing commit, after the implementation and all six artifacts are complete.
+landing commit, after the implementation and all seven artifacts are complete.
 
 ## Naming
 
@@ -64,5 +65,5 @@ Aim for clear and concise; a cip is a spec, not an essay. A good one covers:
 - **Commands / API** — the exact surface, with signatures.
 - **Invariants** — what must always hold.
 - **Use cases** — concrete workflows that exercise the API.
-- **Landing checklist** — the six-artifact reconciliation the feature will
+- **Landing checklist** — the seven-artifact reconciliation the feature will
   require (see [`../DEVELOPER.md`](../DEVELOPER.md)).
