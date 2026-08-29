@@ -36,6 +36,10 @@ via the [covmap skill](../../.claude/skills/covmap/SKILL.md).
   in a differently arranged clone by hydrating source-backed objects and
   binding its stable peer alias without changing tracked mapping or selection
   policy bytes.
+- **T13_covering_removal** — remove a temporary covering through its supported
+  lifecycle command, resolving a connection blocker while retaining an
+  advisory iterator, shared objects, `HEAD`, and covering-specific selection
+  policy.
 
 ## Running a task
 

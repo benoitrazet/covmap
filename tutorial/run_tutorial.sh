@@ -516,9 +516,48 @@ assert "the sweep did not mutate the covering (fsck still clean)" \
 assert "label-filtered iterator froze the two selected unknown segments" \
   bash -c "[[ \$( ( cd '$WORK/spec' && '$COVMAP' iter backfill status | grep -oE '/[0-9]+' | head -1 | tr -d / ) ) -eq 2 ]]"
 
-# Delete the iterators; the covering is untouched (they are pure overlays).
+# Delete the main review iterator; keep `backfill` to demonstrate that a
+# frozen iterator remains usable after its origin covering is removed.
 ( cd "$WORK/spec" && run iter review rm )
-( cd "$WORK/spec" && run iter backfill rm )
+
+echo "  basic covering removal:"
+( cd "$WORK/spec" && run cover scratch )
+SCRATCH_REMOVE_OUT=$( cd "$WORK/spec" && "$COVMAP" rm scratch 2>&1 )
+printf '%s\n' "$SCRATCH_REMOVE_OUT"
+printf '%s\n' "$SCRATCH_REMOVE_OUT" \
+  | grep -qF "removed covering 'scratch'; it had 2 segment(s)" \
+  || { echo "  FAIL: basic rm omitted its removal summary"; exit 1; }
+assert "basic rm deleted the disposable covering ref" \
+  test ! -e "$WORK/spec/.covmap/coverings/scratch"
+
+echo "  covering lifecycle dependency checks:"
+# A local connection is a durable project dependency and blocks removal.
+( cd "$WORK/spec" && run connect alt main alt_preview )
+if ALT_CONNECTION_BLOCK=$( cd "$WORK/spec" && "$COVMAP" rm alt 2>&1 ); then
+  echo "  FAIL: rm accepted a connection dependency"
+  exit 1
+fi
+printf '%s\n' "$ALT_CONNECTION_BLOCK"
+printf '%s\n' "$ALT_CONNECTION_BLOCK" | grep -qF "connection 'alt_preview' (source)" \
+  || { echo "  FAIL: connection dependency was not reported"; exit 1; }
+printf '%s\n' "$ALT_CONNECTION_BLOCK" | grep -qF "iterator 'backfill'" \
+  && { echo "  FAIL: blocked rm reported an advisory iterator"; exit 1; }
+( cd "$WORK/spec" && run disconnect alt_preview )
+
+OBJECTS_BEFORE_REMOVE=$(find "$WORK/spec/.covmap/objects" -type f | wc -l | tr -d ' ')
+ALT_REMOVE_OUT=$( cd "$WORK/spec" && "$COVMAP" rm alt 2>&1 )
+printf '%s\n' "$ALT_REMOVE_OUT"
+printf '%s\n' "$ALT_REMOVE_OUT" | grep -qF "iterator 'backfill'" \
+  || { echo "  FAIL: rm omitted the surviving iterator warning"; exit 1; }
+printf '%s\n' "$ALT_REMOVE_OUT" | grep -qF "remains usable after removal" \
+  || { echo "  FAIL: rm did not explain iterator survival"; exit 1; }
+assert "rm deleted only the unreferenced covering ref" \
+  bash -c "[[ ! -e '$WORK/spec/.covmap/coverings/alt' \
+    && \$(find '$WORK/spec/.covmap/objects' -type f | wc -l | tr -d ' ') -eq '$OBJECTS_BEFORE_REMOVE' ]]"
+assert "surviving iterator remains readable after origin removal" \
+  bash -c "( cd '$WORK/spec' && '$COVMAP' iter backfill status >/dev/null )"
+assert "fsck accepts an iterator whose origin covering was removed" \
+  bash -c "( cd '$WORK/spec' && '$COVMAP' fsck >/dev/null )"
 
 #############################################################################
 hr "12. T5-style drift: in-place edit + recut, link survives  (REQ13, REQ14)"

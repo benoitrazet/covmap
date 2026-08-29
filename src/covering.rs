@@ -407,6 +407,16 @@ impl Covering {
         Self::parse(name, &raw)
     }
 
+    /// Remove one covering ref after parsing it successfully. Dependency
+    /// checks and advisory iterator discovery belong to the command layer;
+    /// this primitive only guarantees that malformed covering state is never
+    /// silently discarded.
+    pub fn remove(repo: &Repo, name: &str) -> io::Result<Covering> {
+        let covering = Self::read(repo, name)?;
+        fs::remove_file(repo.covering_path(name)?)?;
+        Ok(covering)
+    }
+
     pub(crate) fn parse(name: &str, raw: &str) -> io::Result<Covering> {
         let mut entries = Vec::new();
         // Scan line by line. Segment lines come first; `# message` stanzas
@@ -1883,6 +1893,40 @@ mod tests {
 
         assert_eq!(Covering::list(&repo).unwrap(), vec!["release.tmp"]);
         assert_eq!(Covering::read(&repo, "release.tmp").unwrap(), covering);
+        std::fs::remove_dir_all(&repo.root).ok();
+    }
+
+    #[test]
+    fn remove_reads_then_deletes_only_the_covering_ref() {
+        let repo = tmp_repo();
+        std::fs::create_dir_all(repo.coverings_dir()).unwrap();
+        let keep = repo.root.join("keep");
+        std::fs::write(&keep, "untouched").unwrap();
+        let covering = Covering {
+            name: "draft".to_string(),
+            entries: Vec::new(),
+        };
+        covering.write(&repo).unwrap();
+
+        let removed = Covering::remove(&repo, "draft").unwrap();
+
+        assert_eq!(removed, covering);
+        assert!(!repo.coverings_dir().join("draft").exists());
+        assert_eq!(std::fs::read_to_string(keep).unwrap(), "untouched");
+        std::fs::remove_dir_all(&repo.root).ok();
+    }
+
+    #[test]
+    fn remove_preserves_a_malformed_covering_ref() {
+        let repo = tmp_repo();
+        std::fs::create_dir_all(repo.coverings_dir()).unwrap();
+        let path = repo.coverings_dir().join("broken");
+        std::fs::write(&path, "not-a-covering-row\n").unwrap();
+
+        let error = Covering::remove(&repo, "broken").unwrap_err();
+
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert!(path.exists());
         std::fs::remove_dir_all(&repo.root).ok();
     }
 

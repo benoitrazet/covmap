@@ -634,14 +634,66 @@ untouched:
 
 ```sh
 covmap iter review rm
-covmap iter backfill rm
 ```
 
 An iterator is *not* a drift tracker. `iter new` retains every frozen task's
 recorded bytes, so the worklist remains stable; drift belongs to the live
 covering and is repaired below with `recut`.
 
-## 11b. Advanced: object cache and plumbing
+## 11b. Remove a covering safely
+
+Start with the basic case: create a disposable covering, then remove it by
+name:
+
+```sh
+covmap cover scratch
+covmap rm scratch
+# removed covering 'scratch'; it had 2 segment(s)
+```
+
+That deletes only `.covmap/coverings/scratch`. Shared objects and any
+covering-specific selection policy have independent lifecycles and are not
+deleted.
+
+A connection adds one important constraint: it is a hard dependency. The
+existing `alt` covering cannot be removed while a local connection uses it as
+a source or same-repository target:
+
+```sh
+covmap connect alt main alt_preview
+covmap rm alt
+# cannot remove covering 'alt'; dependent local connections exist:
+#   connection 'alt_preview' (source) — run covmap disconnect 'alt_preview'
+covmap disconnect alt_preview
+```
+
+After disconnecting the blocker, retry the same removal:
+
+```sh
+covmap rm alt
+```
+
+The `backfill` iterator still records `alt` as its origin, but unlike a
+connection it is a frozen, self-contained snapshot rather than a live
+dependency. Removal therefore warns without refusing:
+
+```text
+# warning: iterator 'backfill' ... remains usable after removal
+```
+
+The iterator remains usable and does not make the repository inconsistent:
+
+```sh
+covmap iter backfill status
+covmap fsck
+```
+
+Removal also keeps `HEAD`, other refs, iterators, and reports. The command
+notes that inbound connections stored elsewhere cannot be discovered locally.
+There is no force mode: remove local connection blockers deliberately and
+retry.
+
+## 11c. Advanced: object cache and plumbing
 
 Most workflows do not need to manage `.covmap/objects` directly. A covering
 records each source range and its content hash; `.covmap/objects` is a local,

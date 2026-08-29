@@ -2,6 +2,7 @@
 # Smoke test for covmap. Exercises:
 #   init -> cover -> atomic multi-cut -> merge -> connect -> link -> fsck
 #   -> review surfaces -> label -> drift -> prune -> rename repair -> disconnect
+#   -> dependency-aware covering removal
 #
 # Operates in a temp dir; never modifies the checked-in fixtures.
 # Set KEEP=1 to preserve the workdir for inspection.
@@ -776,7 +777,146 @@ if ( cd "$WORK/spec" && "$COVMAP_BIN" disconnect malformed >/dev/null 2>&1 ); th
 fi
 [[ -e "$WORK/spec/.covmap/connections/malformed" ]] \
   || { echo "  FAIL: malformed connection ref was deleted"; exit 1; }
+if MALFORMED_CONNECTION_RM_OUT=$( cd "$WORK/spec" && "$COVMAP_BIN" rm main 2>&1 ); then
+  echo "  FAIL: rm ignored malformed connection inventory"
+  exit 1
+fi
+printf '%s\n' "$MALFORMED_CONNECTION_RM_OUT" \
+  | grep -qF "$WORK/spec/.covmap/connections/malformed" \
+  || { echo "  FAIL: rm did not identify the malformed connection path"; exit 1; }
+printf '%s\n' "$MALFORMED_CONNECTION_RM_OUT" | grep -qF "blocked for every covering" \
+  || { echo "  FAIL: rm did not explain malformed-connection scope"; exit 1; }
+printf '%s\n' "$MALFORMED_CONNECTION_RM_OUT" \
+  | grep -qF "\`covmap disconnect\` also refuses malformed refs" \
+  || { echo "  FAIL: rm did not explain malformed-connection recovery"; exit 1; }
 rm "$WORK/spec/.covmap/connections/malformed"
+
+hr "rm refuses connection dependencies and preserves advisory iterators"
+"$COVMAP_BIN" rm --help | grep -qF "rm <covering>" \
+  || { echo "  FAIL: focused help omitted covering rm"; exit 1; }
+if MISSING_RM_OUT=$( cd "$WORK/spec" && "$COVMAP_BIN" rm absent 2>&1 ); then
+  echo "  FAIL: rm accepted a nonexistent covering"
+  exit 1
+fi
+printf '%s\n' "$MISSING_RM_OUT" | grep -qF "no such covering 'absent'" \
+  || { echo "  FAIL: rm did not report a clean missing-covering error"; exit 1; }
+
+hr "explicit-name rm handles current and unreadable HEAD state"
+EXPLICIT_RM_REPO="$WORK/explicit_rm"
+mkdir -p "$EXPLICIT_RM_REPO"
+printf 'explicit removal\n' > "$EXPLICIT_RM_REPO/source.txt"
+( cd "$EXPLICIT_RM_REPO" && "$COVMAP_BIN" init >/dev/null \
+  && printf '/source.txt\n' > .covmap/include \
+  && "$COVMAP_BIN" cover >/dev/null )
+EXPLICIT_HEAD_OUT=$( cd "$EXPLICIT_RM_REPO" && "$COVMAP_BIN" rm main 2>&1 )
+printf '%s\n' "$EXPLICIT_HEAD_OUT" | grep -qF "HEAD still names removed covering 'main'" \
+  || { echo "  FAIL: explicit removal of HEAD's target omitted the unborn note"; exit 1; }
+( cd "$EXPLICIT_RM_REPO" && "$COVMAP_BIN" cover >/dev/null \
+  && "$COVMAP_BIN" cover draft >/dev/null )
+printf 'not a valid covering name\n' > "$EXPLICIT_RM_REPO/.covmap/HEAD"
+if EXPLICIT_BAD_HEAD_OUT=$( cd "$EXPLICIT_RM_REPO" && "$COVMAP_BIN" rm draft 2>&1 ); then
+  :
+else
+  echo "  FAIL: explicit-name rm depended on readable HEAD"
+  printf '%s\n' "$EXPLICIT_BAD_HEAD_OUT"
+  exit 1
+fi
+[[ ! -e "$EXPLICIT_RM_REPO/.covmap/coverings/draft" ]] \
+  || { echo "  FAIL: explicit-name rm left its covering ref behind"; exit 1; }
+printf '%s\n' "$EXPLICIT_BAD_HEAD_OUT" \
+  | grep -qF "no covering-specific selection policy for 'draft' was present" \
+  || { echo "  FAIL: rm implied an absent covering policy was retained"; exit 1; }
+printf '%s\n' "$EXPLICIT_BAD_HEAD_OUT" | grep -qF "HEAD still names" \
+  && { echo "  FAIL: unreadable HEAD produced an unsupported unborn note"; exit 1; }
+
+( cd "$WORK/spec" && "$COVMAP_BIN" cover retired )
+mkdir -p "$WORK/spec/.covmap/selections/retired"
+printf '/errors.md\n' > "$WORK/spec/.covmap/selections/retired/include"
+( cd "$WORK/spec" && "$COVMAP_BIN" iter retirement new retired >/dev/null )
+( cd "$WORK/spec" && "$COVMAP_BIN" connect retired main retirement_map >/dev/null )
+if CONNECTION_DEP_OUT=$( cd "$WORK/spec" && "$COVMAP_BIN" rm retired 2>&1 ); then
+  echo "  FAIL: rm accepted a connection dependency"
+  exit 1
+fi
+printf '%s\n' "$CONNECTION_DEP_OUT" | grep -qF "connection 'retirement_map' (source)" \
+  || { echo "  FAIL: connection dependency diagnostic was missing"; exit 1; }
+printf '%s\n' "$CONNECTION_DEP_OUT" | grep -qF "iterator 'retirement'" \
+  && { echo "  FAIL: blocked rm reported an advisory iterator"; exit 1; }
+[[ -e "$WORK/spec/.covmap/coverings/retired" ]] \
+  || { echo "  FAIL: blocked rm changed the covering"; exit 1; }
+( cd "$WORK/spec" && "$COVMAP_BIN" disconnect retirement_map >/dev/null )
+
+OBJECTS_BEFORE_REMOVE=$(find "$WORK/spec/.covmap/objects" -type f | wc -l | tr -d ' ')
+HEAD_BEFORE_REMOVE=$(cat "$WORK/spec/.covmap/HEAD")
+RM_OUT=$( cd "$WORK/spec" && "$COVMAP_BIN" rm retired 2>&1 )
+printf '%s\n' "$RM_OUT"
+printf '%s\n' "$RM_OUT" | grep -qF "removed covering 'retired'; it had 2 segment(s)" \
+  || { echo "  FAIL: removal summary omitted covering and segment count"; exit 1; }
+printf '%s\n' "$RM_OUT" | grep -qF "iterator 'retirement'" \
+  || { echo "  FAIL: rm omitted the surviving iterator warning"; exit 1; }
+printf '%s\n' "$RM_OUT" | grep -qF "remains usable after removal" \
+  || { echo "  FAIL: rm did not explain iterator survival"; exit 1; }
+printf '%s\n' "$RM_OUT" | grep -qF "objects and selection policy for 'retired' were retained" \
+  || { echo "  FAIL: rm omitted retained-policy guidance"; exit 1; }
+printf '%s\n' "$RM_OUT" \
+  | grep -qF "inbound connections stored in another repository cannot be discovered" \
+  || { echo "  FAIL: removal omitted the inbound-discovery limit"; exit 1; }
+[[ ! -e "$WORK/spec/.covmap/coverings/retired" ]] \
+  || { echo "  FAIL: rm left its ref behind"; exit 1; }
+[[ -f "$WORK/spec/.covmap/selections/retired/include" ]] \
+  || { echo "  FAIL: rm deleted covering-specific selection policy"; exit 1; }
+[[ $(cat "$WORK/spec/.covmap/HEAD") == "$HEAD_BEFORE_REMOVE" ]] \
+  || { echo "  FAIL: rm changed HEAD"; exit 1; }
+[[ $(find "$WORK/spec/.covmap/objects" -type f | wc -l | tr -d ' ') == "$OBJECTS_BEFORE_REMOVE" ]] \
+  || { echo "  FAIL: rm changed the object store"; exit 1; }
+[[ -e "$WORK/spec/.covmap/connections/widget_links" ]] \
+  || { echo "  FAIL: rm changed an unrelated connection"; exit 1; }
+( cd "$WORK/spec" && "$COVMAP_BIN" iter retirement status >/dev/null )
+( cd "$WORK/spec" && "$COVMAP_BIN" fsck >/dev/null )
+
+hr "rm warns but proceeds when iterator state is malformed"
+( cd "$WORK/spec" && "$COVMAP_BIN" cover warning_only >/dev/null )
+printf 'malformed-iterator\n' > "$WORK/spec/.covmap/iterators/malformed_warning"
+MALFORMED_ITER_RM_OUT=$( cd "$WORK/spec" && "$COVMAP_BIN" rm warning_only 2>&1 )
+printf '%s\n' "$MALFORMED_ITER_RM_OUT" | grep -qF ".covmap/iterators/malformed_warning" \
+  || { echo "  FAIL: rm did not identify malformed iterator state"; exit 1; }
+printf '%s\n' "$MALFORMED_ITER_RM_OUT" | grep -qF "iterator state is advisory" \
+  || { echo "  FAIL: rm did not explain fail-open iterator discovery"; exit 1; }
+[[ ! -e "$WORK/spec/.covmap/coverings/warning_only" ]] \
+  || { echo "  FAIL: malformed iterator state blocked rm"; exit 1; }
+rm "$WORK/spec/.covmap/iterators/malformed_warning"
+
+hr "removing HEAD leaves an unborn covering that cover recreates"
+HEAD_LIFECYCLE="$WORK/head_lifecycle"
+mkdir -p "$HEAD_LIFECYCLE"
+printf 'recreate me\n' > "$HEAD_LIFECYCLE/source.txt"
+( cd "$HEAD_LIFECYCLE" && "$COVMAP_BIN" init >/dev/null \
+  && printf '/source.txt\n' > .covmap/include \
+  && "$COVMAP_BIN" cover >/dev/null \
+  && "$COVMAP_BIN" rm HEAD >/dev/null )
+[[ $(cat "$HEAD_LIFECYCLE/.covmap/HEAD") == "main" \
+  && ! -e "$HEAD_LIFECYCLE/.covmap/coverings/main" ]] \
+  || { echo "  FAIL: removing HEAD did not leave the expected unborn default"; exit 1; }
+( cd "$HEAD_LIFECYCLE" && "$COVMAP_BIN" status >/dev/null && "$COVMAP_BIN" fsck >/dev/null )
+if UNBORN_ITER_OUT=$( cd "$HEAD_LIFECYCLE" && "$COVMAP_BIN" iter unborn new HEAD 2>&1 ); then
+  echo "  FAIL: covering-dependent command accepted an unborn HEAD"
+  exit 1
+fi
+printf '%s\n' "$UNBORN_ITER_OUT" | grep -qF "covering 'main' not found" \
+  || { echo "  FAIL: unborn HEAD did not fail cleanly"; exit 1; }
+( cd "$HEAD_LIFECYCLE" && "$COVMAP_BIN" cover >/dev/null && "$COVMAP_BIN" fsck )
+[[ -e "$HEAD_LIFECYCLE/.covmap/coverings/main" ]] \
+  || { echo "  FAIL: cover did not recreate the unborn default covering"; exit 1; }
+
+hr "rm refuses to delete a malformed covering ref"
+printf 'malformed-covering-row\n' > "$WORK/spec/.covmap/coverings/malformed"
+if ( cd "$WORK/spec" && "$COVMAP_BIN" rm malformed >/dev/null 2>&1 ); then
+  echo "  FAIL: malformed covering was silently deleted"
+  exit 1
+fi
+[[ -e "$WORK/spec/.covmap/coverings/malformed" ]] \
+  || { echo "  FAIL: malformed covering ref was deleted"; exit 1; }
+rm "$WORK/spec/.covmap/coverings/malformed"
 
 hr "final fsck"
 ( cd "$WORK/spec" && "$COVMAP_BIN" fsck )
