@@ -114,6 +114,14 @@ disjoint, complete, contiguous, file-confined segments. The basic unit
 on which all mapping and analysis is built. A repository may carry
 several coverings at once.
 
+**Covering removal** **[R][S]** — supported deletion of one covering ref with
+`covmap rm <C>`. Local connections that use the covering as source or
+same-repository target block removal; iterators only warn and remain usable.
+Objects, input-selection policy, `HEAD`, iterators, other refs, and reports
+remain untouched. If `HEAD` names the removed ref, the default covering is
+unborn until a later `cover`. Inbound connections stored elsewhere cannot be
+discovered locally.
+
 **Covering name** **[R][S]** — the path- and address-safe single-component
 identity of a covering. It is non-empty UTF-8, is not `.`, `..`, or `HEAD`,
 contains no whitespace, `/`, `\`, `:`, or NUL, and does not begin with `@` or

@@ -16,7 +16,12 @@ report and use the Compare view to navigate requirement ↔ justification.
 
 ## req1 — Cover a single repository
 covmap shall partition a repository into segments, forming a covering —
-the basic unit on which all mapping and analysis is built.
+the basic unit on which all mapping and analysis is built. A covering shall
+have an explicit `rm` operation that deletes its successfully read ref after
+proving no local connection names it as source or same-repository target.
+Iterators recording it as origin warn but do not block. Removal shall leave
+objects, input-selection policy, `HEAD`, iterators, other refs, and reports
+untouched and report that inbound connections stored elsewhere are unknown.
 
 ## req2 — Relate coverings via connections
 covmap shall link two coverings by recording connections between their
@@ -276,7 +281,11 @@ append-only — each frozen task's content stays retrievable even after the
 covering is edited or deleted. Iterator creation shall ensure every frozen
 task object is present; unlike a live covering entry, a deleted covering
 cannot later reconstruct that task from source coordinates. It shall
-guarantee **complete enumeration**:
+remain operationally independent if its source covering becomes unavailable,
+including after supported `rm`: removal shall warn about the recorded origin
+but proceed, and `fsck` shall not treat the absent origin as an iterator error.
+The iterator shall guarantee the following form of
+**complete enumeration**:
 `next` advances to the first pending task in the frozen order and is
 refused while the current task is still pending, so no task is stepped over
 unresolved and iteration is exhausted exactly when every task is `done` or

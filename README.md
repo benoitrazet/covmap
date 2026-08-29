@@ -74,6 +74,9 @@ There are no runtime dependencies beyond `sha2`.
 - A **covering** of a repository is a partition of (some files of)
   the repository into segments. Refs live at
   `.covmap/coverings/<name>`. The default covering is `main`.
+  `rm` deletes an entire covering ref after rejecting local connection
+  dependencies; iterators warn but remain usable, while objects and
+  input-selection policy remain available for sharing or recreation.
 - A **segment name** is an optional stable identity for a segment, set
   with `covmap name` and shown as `@name`. A connection that references a
   segment by `@name` survives edits to the segment's content, because the
@@ -180,6 +183,7 @@ Run `covmap help` for the full reference. Top-level porcelain:
 | --- | --- |
 | `init` | Create `.covmap/` in the cwd. |
 | `cover [<C>]` | Add one whole-file `unknown` segment per selected uncovered file; warn about unmatched includes and existing files outside current policy. |
+| `rm <C>` | Delete one covering ref after rejecting local connection dependencies. Iterators warn but remain usable; objects, selection policy, `HEAD`, and reports are retained. |
 | `hydrate [<C>]` | Reconstruct missing live cache objects from source that matches the covering hash. |
 | `status [<C>]` | Cardinality, lines, drift, broken links, per-connection coverage. |
 | `ls [-l] [<C>] [<region> ...] [--label <l>] [--linked\|--unlinked]` | List segments, optionally narrowed to the union of several file/range regions and intersected with a label or link status. |
@@ -329,6 +333,15 @@ included. A present empty include selects none. Ignore files always veto an
 included path. Policy affects only future additions: narrowing it never
 removes or rewrites an existing segment, and `cover` warns about covered paths
 that current policy no longer admits.
+
+To remove an entire covering, use `covmap rm <C>`. The command first reads
+every local connection and refuses with exact `disconnect` commands when one
+uses the covering as source or same-repository target. Iterators are then
+scanned best-effort: matching or unreadable state warns but does not block,
+and retained worklists remain usable. Removal deletes only
+`.covmap/coverings/<C>`; shared objects and `.covmap/selections/<C>/` remain,
+and `HEAD` may name an unborn covering that `covmap cover` can recreate.
+Inbound connections stored elsewhere are not locally discoverable.
 
 Supported pattern syntax:
 

@@ -41,6 +41,8 @@ by default.
   covering is named `main` and is pointed at by `.covmap/HEAD`. Covering
   names are one path/address-safe component: no whitespace, `/`, `\`, `:`,
   NUL, leading `@`/`#`, or reserved `.`, `..`, `HEAD`.
+  `rm` deletes one whole covering ref after checking every local connection;
+  iterators only warn because their frozen tasks remain usable.
 - A **name** is an optional stable identity for a segment (a
   *segment*), set with `covmap name`. It is shown as `@name`. Naming is for
   segments you intend to map: a connection referencing a segment by
@@ -135,6 +137,7 @@ are unique.
 | ------- | ------- | ------------ |
 | `covmap init` | Create `.covmap/` in cwd. | no |
 | `covmap cover [<C>]` | Add a whole-file `unknown` segment for every selected file not yet covered. **Idempotent and additive — never overwrites refined segments.** Read unmatched-include and policy-drift warnings. | yes |
+| `covmap rm <C>` | Remove one covering ref after connection checks. Run listed `disconnect` cleanup first; iterator warnings are advisory. Objects, selection policy, `HEAD`, iterators, and reports remain. | **yes** |
 | `covmap hydrate [<C>]` | Verify live source against covering hashes and atomically recreate missing cache objects; omitted `<C>` means every covering. | **yes** |
 | `covmap status [<C>]` | Per-covering summary + drift + per-connection broken count and source/target **coverage** of concrete segment occurrences. | **yes** |
 | `covmap ls [-l] [<C>] [<region> ...] [--label <l>] [--linked\|--unlinked]` | List segments of `C`, optionally narrowed to the union of several file/range **regions** and intersected with a label or locally discoverable outgoing/incoming link status. | yes |
@@ -669,6 +672,38 @@ Iterators are **not** for tracking drift — a frozen task never goes
 "stale" (its content is pinned by hash). Drift is a property of the
 covering; repair it with `recut` / `recut --remap` (workflows B, E).
 
+### G. Remove an entire covering
+
+Use the lifecycle command, never delete the ref by hand:
+
+```sh
+covmap rm scratch
+```
+
+Removal is deliberately dependency-aware. It reads every local connection,
+then refuses if `scratch` is a connection source or same-repository target.
+The diagnostic gives exact cleanup commands:
+
+```text
+connection 'scratch_map' (source) — run covmap disconnect 'scratch_map'
+```
+
+Inspect and run those commands, then retry. There is no recursive or force
+mode. A malformed local connection blocks removal repository-wide; restore it
+from Git or inspect and back it up before exceptional manual repair/removal
+because `disconnect` also refuses malformed refs.
+
+After connection checks pass, iterators are scanned best-effort. A matching
+origin warns but remains usable; `iter rm` is optional cleanup. Malformed or
+unreadable iterator state also warns without blocking.
+
+A successful removal deletes only `.covmap/coverings/<C>`. It keeps shared
+objects, `.covmap/selections/<C>/`, `HEAD`, iterators, peer bindings, other
+refs, and reports. If `HEAD` names the removed covering, it becomes an unborn
+default; `covmap cover` recreates it under the retained policy. The command
+cannot discover connections stored elsewhere and pointing inbound, so read
+that warning as part of the result. This is playground task T13.
+
 ## Efficiency rules
 
 - **Batch `split`s** by reading the spec once with `covmap ls -l`,
@@ -676,7 +711,8 @@ covering; repair it with `recut` / `recut --remap` (workflows B, E).
 - **Prefer short hash prefixes** (8 chars is plenty) in commands and
   user-facing output. Use `rev-parse` to disambiguate.
 - **Do not edit `.covmap/coverings/*` or `.covmap/connections/*` by
-  hand.** Always go through CLI commands.
+  hand.** Always go through CLI commands, including `rm` and
+  `disconnect` for lifecycle deletion.
 - **Invoke each plumbing command in a pipeline** instead of stitching
   multiple porcelain commands. Plumbing is line-oriented and stable.
 - **Never `cargo build`** in a hot path; the binary at
@@ -705,6 +741,9 @@ covering; repair it with `recut` / `recut --remap` (workflows B, E).
 - `cannot read source '<file>' ...` during `fsck` → restore the covered source
   or deliberately remove it from the covering. A valid cached object does not
   make unavailable live source healthy.
+- `cannot remove covering '<C>'; dependent local connections exist` → inspect
+  and run the listed `covmap disconnect ...` commands, then retry. Iterator
+  warnings do not block and their worklists remain usable.
 - `covmap: ambiguous: N segments match '<prefix>'` → use a longer
   prefix.
 - `covmap: split cut=<n> out of range for segment <file:a..b>` → you

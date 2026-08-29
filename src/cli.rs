@@ -47,6 +47,7 @@ pub fn dispatch(args: Vec<String>) -> io::Result<u8> {
     match cmd {
         "init" => cmd_init(&rest),
         "cover" => cmd_cover(&rest),
+        "rm" => cmd_rm(&rest),
         "hydrate" => cmd_hydrate(&rest),
         "status" => inspect::cmd_status(&rest),
         "show" => inspect::cmd_show(&rest),
@@ -111,6 +112,7 @@ fn command_help_line(cmd: &str) -> Option<&'static str> {
     Some(match cmd {
         "init" => "covmap init                                  create .covmap/ in the cwd",
         "cover" => "covmap cover [<covering>]                    add one whole-file `unknown` segment per missing file",
+        "rm" => "covmap rm <covering>                            delete one covering ref after connection checks",
         "hydrate" => {
             "covmap hydrate [<covering>]                  reconstruct missing live objects from matching source"
         }
@@ -174,6 +176,7 @@ Run `covmap --version` to print the version.
 PORCELAIN
   init                                create .covmap/ in the cwd
   cover [<covering>]                  add selected missing files; report policy diagnostics
+  rm <covering>                       delete one covering ref after connection checks
   hydrate [<covering>]                reconstruct missing live objects from matching source
   status [<covering>]                 cardinality, lines, drift, broken links
   show <addr> [--content|--content-plain|--no-content] [--all]
@@ -419,6 +422,266 @@ fn cmd_cover(args: &[String]) -> io::Result<u8> {
             String::new()
         }
     );
+    Ok(0)
+}
+
+// ---- remove covering ------------------------------------------------------
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CoveringConnectionSide {
+    Source,
+    Target,
+    Both,
+}
+
+impl CoveringConnectionSide {
+    fn description(self) -> &'static str {
+        match self {
+            Self::Source => "source",
+            Self::Target => "target",
+            Self::Both => "source and target",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct CoveringConnectionDependency {
+    name: String,
+    side: CoveringConnectionSide,
+}
+
+#[derive(Clone, Debug)]
+struct CoveringRemoval {
+    covering: Covering,
+    was_head: bool,
+    had_selection_policy: bool,
+    iterator_warnings: Vec<String>,
+}
+
+fn connection_inventory_error(
+    repo: &Repo,
+    covering: &str,
+    connection: Option<&str>,
+    error: io::Error,
+) -> io::Error {
+    let subject = match connection {
+        Some(name) => format!(
+            "connection '{}' at {}",
+            name,
+            repo.connections_dir().join(name).display()
+        ),
+        None => format!("connection directory {}", repo.connections_dir().display()),
+    };
+    io::Error::new(
+        error.kind(),
+        format!(
+            "cannot remove covering '{covering}': cannot inspect {subject}: {error}\n\
+             removal is blocked for every covering because unreadable connection state may hide \
+             a dependency\n\
+             restore a valid tracked copy, or inspect and back up the corrupt state before \
+             repairing or explicitly removing it; `covmap disconnect` also refuses malformed refs"
+        ),
+    )
+}
+
+/// Connections are live referential dependencies, so discovery is
+/// fail-closed: every local ref must parse before a covering can be removed.
+fn discover_covering_connection_dependencies(
+    repo: &Repo,
+    name: &str,
+) -> io::Result<Vec<CoveringConnectionDependency>> {
+    let directory = repo.connections_dir();
+    // Keep this explicit check: Connection::list treats a non-directory as
+    // empty, while fail-closed removal must reject an incomplete inventory.
+    match fs::metadata(&directory) {
+        Ok(metadata) if !metadata.is_dir() => {
+            return Err(connection_inventory_error(
+                repo,
+                name,
+                None,
+                io::Error::new(io::ErrorKind::InvalidData, "not a directory"),
+            ));
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(connection_inventory_error(repo, name, None, error)),
+    }
+    let connection_names = Connection::list(repo)
+        .map_err(|error| connection_inventory_error(repo, name, None, error))?;
+    let mut dependencies = Vec::new();
+    for connection_name in connection_names {
+        let connection = Connection::read(repo, &connection_name).map_err(|error| {
+            connection_inventory_error(repo, name, Some(&connection_name), error)
+        })?;
+        let source = connection.source_covering == name;
+        let target = connection.target_peer == peer::SELF && connection.target_covering == name;
+        let side = match (source, target) {
+            (true, true) => Some(CoveringConnectionSide::Both),
+            (true, false) => Some(CoveringConnectionSide::Source),
+            (false, true) => Some(CoveringConnectionSide::Target),
+            (false, false) => None,
+        };
+        if let Some(side) = side {
+            dependencies.push(CoveringConnectionDependency {
+                name: connection.name,
+                side,
+            });
+        }
+    }
+    Ok(dependencies)
+}
+
+fn advisory_iterator_warning(detail: String) -> String {
+    format!("{detail}; removal proceeded because iterator state is advisory")
+}
+
+/// Iterators are retained snapshots, not live referential dependencies.
+/// Discovery is therefore fail-open: readable matching origins and any
+/// inventory failures become warnings, never deletion blockers.
+fn discover_covering_iterator_warnings(repo: &Repo, name: &str) -> Vec<String> {
+    let directory = repo.iterators_dir();
+    // Keep this explicit check: Iter::list treats a non-directory as empty,
+    // while fail-open removal must surface the skipped inventory as a warning.
+    match fs::metadata(&directory) {
+        Ok(metadata) if !metadata.is_dir() => {
+            return vec![advisory_iterator_warning(format!(
+                "could not inspect iterator directory {}: not a directory",
+                directory.display()
+            ))];
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Vec::new(),
+        Err(error) => {
+            return vec![advisory_iterator_warning(format!(
+                "could not inspect iterator directory {}: {error}",
+                directory.display()
+            ))];
+        }
+    }
+    let iterator_names = match Iter::list(repo) {
+        Ok(names) => names,
+        Err(error) => {
+            return vec![advisory_iterator_warning(format!(
+                "could not inspect iterator directory {}: {error}",
+                directory.display()
+            ))];
+        }
+    };
+    let mut warnings = Vec::new();
+    for iterator_name in iterator_names {
+        match Iter::read(repo, &iterator_name) {
+            Ok(iterator) if iterator.covering == name => {
+                let cleanup = format!("covmap iter {} rm", posix_shell_quote(&iterator.name));
+                warnings.push(format!(
+                    "iterator '{}' originated from covering '{name}' and remains usable after removal; optional cleanup: {cleanup}",
+                    iterator.name
+                ));
+            }
+            Ok(_) => {}
+            Err(error) => warnings.push(advisory_iterator_warning(format!(
+                "could not inspect iterator '{}' at {}: {error}",
+                iterator_name,
+                directory.join(&iterator_name).display()
+            ))),
+        }
+    }
+    warnings
+}
+
+fn covering_dependency_error(
+    name: &str,
+    dependencies: &[CoveringConnectionDependency],
+) -> io::Error {
+    let mut lines = vec![format!(
+        "cannot remove covering '{name}'; dependent local connections exist:"
+    )];
+    for connection in dependencies {
+        let cleanup = format!("covmap disconnect {}", posix_shell_quote(&connection.name));
+        lines.push(format!(
+            "  connection '{}' ({}) — run {}",
+            connection.name,
+            connection.side.description(),
+            cleanup
+        ));
+    }
+    lines.push("disconnect the listed connections, then retry".to_string());
+    io::Error::new(io::ErrorKind::InvalidInput, lines.join("\n"))
+}
+
+fn remove_covering(repo: &Repo, requested_name: &str) -> io::Result<CoveringRemoval> {
+    let (name, was_head) = if requested_name == "HEAD" {
+        (repo.read_head()?, true)
+    } else {
+        crate::repo::validate_covering_name(requested_name)?;
+        let name = requested_name.to_string();
+        // Explicit-name removal does not depend on HEAD being readable; a
+        // missing or malformed HEAD only suppresses the unborn-default note.
+        let was_head = repo.read_head().ok().as_deref() == Some(name.as_str());
+        (name, was_head)
+    };
+    // Read the target before scanning dependencies so a missing or malformed
+    // target is reported and preserved without doing unrelated work.
+    if let Err(error) = Covering::read(repo, &name) {
+        if error.kind() == io::ErrorKind::NotFound {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("no such covering '{name}'"),
+            ));
+        }
+        return Err(error);
+    }
+    let dependencies = discover_covering_connection_dependencies(repo, &name)?;
+    if !dependencies.is_empty() {
+        return Err(covering_dependency_error(&name, &dependencies));
+    }
+    let iterator_warnings = discover_covering_iterator_warnings(repo, &name);
+    let had_selection_policy = repo.selection_dir(&name)?.is_dir();
+    // Re-read in the deletion primitive to revalidate the ref immediately
+    // before mutation; this deliberate double parse preserves corrupt state.
+    let covering = Covering::remove(repo, &name)?;
+    Ok(CoveringRemoval {
+        covering,
+        was_head,
+        had_selection_policy,
+        iterator_warnings,
+    })
+}
+
+fn cmd_rm(args: &[String]) -> io::Result<u8> {
+    if args.len() != 1 {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "rm <covering>"));
+    }
+    let repo = current_repo()?;
+    let removed = remove_covering(&repo, &args[0])?;
+    println!(
+        "removed covering '{}'; it had {} segment(s)",
+        removed.covering.name,
+        removed.covering.entries.len()
+    );
+    for warning in &removed.iterator_warnings {
+        eprintln!("warning: {warning}");
+    }
+    if removed.had_selection_policy {
+        eprintln!(
+            "note: objects and selection policy for '{}' were retained; `covmap cover {}` will reuse that policy",
+            removed.covering.name, removed.covering.name
+        );
+    } else {
+        eprintln!(
+            "note: objects were retained; no covering-specific selection policy for '{}' was present",
+            removed.covering.name
+        );
+    }
+    if removed.was_head {
+        eprintln!(
+            "note: HEAD still names removed covering '{}'; the default is unborn until `covmap cover` recreates it",
+            removed.covering.name
+        );
+    }
+    eprintln!("note: inbound connections stored in another repository cannot be discovered here");
+    if repo.dot().join("report.html").is_file() {
+        eprintln!("warning: .covmap/report.html may be stale; regenerate it with `covmap html`");
+    }
     Ok(0)
 }
 
@@ -3004,6 +3267,318 @@ mod tests {
             MessageInput::Explicit("only".to_string())
         );
         assert_eq!(parse_message_input(&[]).unwrap(), MessageInput::Absent);
+    }
+
+    #[test]
+    fn covering_removal_reports_only_connection_dependencies() {
+        let repo = temp_repo("rm-connection-dependencies");
+        initialize_test_repo(&repo);
+        Covering {
+            name: "draft".to_string(),
+            entries: Vec::new(),
+        }
+        .write(&repo)
+        .unwrap();
+        Covering {
+            name: "other".to_string(),
+            entries: Vec::new(),
+        }
+        .write(&repo)
+        .unwrap();
+        Connection {
+            name: "a-source".to_string(),
+            source_covering: "draft".to_string(),
+            target_peer: peer::SELF.to_string(),
+            target_covering: "other".to_string(),
+            links: Vec::new(),
+        }
+        .write(&repo)
+        .unwrap();
+        Connection {
+            name: "b-target".to_string(),
+            source_covering: "other".to_string(),
+            target_peer: peer::SELF.to_string(),
+            target_covering: "draft".to_string(),
+            links: Vec::new(),
+        }
+        .write(&repo)
+        .unwrap();
+        Connection {
+            name: "c-both".to_string(),
+            source_covering: "draft".to_string(),
+            target_peer: peer::SELF.to_string(),
+            target_covering: "draft".to_string(),
+            links: Vec::new(),
+        }
+        .write(&repo)
+        .unwrap();
+        // A remote target with the same covering name is not a dependency on
+        // the local covering.
+        Connection {
+            name: "d-external".to_string(),
+            source_covering: "other".to_string(),
+            target_peer: "remote".to_string(),
+            target_covering: "draft".to_string(),
+            links: Vec::new(),
+        }
+        .write(&repo)
+        .unwrap();
+        Iter {
+            name: "review pass".to_string(),
+            covering: "draft".to_string(),
+            order: Order::File,
+            label: None,
+            cursor: None,
+            tasks: Vec::new(),
+        }
+        .write(&repo)
+        .unwrap();
+
+        let error = remove_covering(&repo, "draft").unwrap_err();
+        let message = error.to_string();
+
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+        assert!(repo.coverings_dir().join("draft").exists());
+        assert!(message.contains("connection 'a-source' (source)"));
+        assert!(message.contains("connection 'b-target' (target)"));
+        assert!(message.contains("connection 'c-both' (source and target)"));
+        assert!(!message.contains("d-external"));
+        assert!(!message.contains("review pass"));
+        assert!(repo.iterators_dir().join("review pass").exists());
+        assert!(
+            message.find("a-source").unwrap() < message.find("b-target").unwrap()
+                && message.find("b-target").unwrap() < message.find("c-both").unwrap()
+        );
+        fs::remove_dir_all(repo.root).unwrap();
+    }
+
+    #[test]
+    fn covering_removal_keeps_head_policy_objects_reports_and_other_refs() {
+        let repo = temp_repo("rm-retained-state");
+        initialize_test_repo(&repo);
+        fs::write(repo.head_file(), "draft\n").unwrap();
+        let object = repo.objects_dir().join("aa").join("retained");
+        fs::create_dir_all(object.parent().unwrap()).unwrap();
+        fs::write(&object, "content").unwrap();
+        let policy = repo.selection_dir("draft").unwrap().join("include");
+        fs::create_dir_all(policy.parent().unwrap()).unwrap();
+        fs::write(&policy, "/file.txt\n").unwrap();
+        let report = repo.dot().join("report.html");
+        fs::write(&report, "report").unwrap();
+        Covering {
+            name: "draft".to_string(),
+            entries: vec![named_entry("1111111111111111", 1, "item")],
+        }
+        .write(&repo)
+        .unwrap();
+        Covering {
+            name: "other".to_string(),
+            entries: Vec::new(),
+        }
+        .write(&repo)
+        .unwrap();
+
+        let removed = remove_covering(&repo, "HEAD").unwrap();
+
+        assert_eq!(removed.covering.name, "draft");
+        assert_eq!(removed.covering.entries.len(), 1);
+        assert!(removed.was_head);
+        assert!(removed.had_selection_policy);
+        assert!(removed.iterator_warnings.is_empty());
+        assert!(!repo.coverings_dir().join("draft").exists());
+        assert!(repo.coverings_dir().join("other").is_file());
+        assert_eq!(repo.read_head().unwrap(), "draft");
+        assert_eq!(fs::read_to_string(object).unwrap(), "content");
+        assert_eq!(fs::read_to_string(policy).unwrap(), "/file.txt\n");
+        assert_eq!(fs::read_to_string(report).unwrap(), "report");
+        fs::remove_dir_all(repo.root).unwrap();
+    }
+
+    #[test]
+    fn covering_removal_by_explicit_name_marks_the_current_head_target() {
+        let repo = temp_repo("rm-explicit-head-target");
+        initialize_test_repo(&repo);
+        fs::write(repo.head_file(), "draft\n").unwrap();
+        Covering {
+            name: "draft".to_string(),
+            entries: Vec::new(),
+        }
+        .write(&repo)
+        .unwrap();
+
+        let removed = remove_covering(&repo, "draft").unwrap();
+
+        assert!(removed.was_head);
+        assert!(!repo.coverings_dir().join("draft").exists());
+        assert_eq!(repo.read_head().unwrap(), "draft");
+        fs::remove_dir_all(repo.root).unwrap();
+    }
+
+    #[test]
+    fn covering_removal_by_explicit_name_ignores_an_unreadable_head() {
+        for (case, head_contents) in [
+            ("missing", None),
+            ("malformed", Some("not a valid covering name\n")),
+        ] {
+            let repo = temp_repo(&format!("rm-explicit-unreadable-head-{case}"));
+            initialize_test_repo(&repo);
+            match head_contents {
+                Some(contents) => fs::write(repo.head_file(), contents).unwrap(),
+                None => fs::remove_file(repo.head_file()).unwrap(),
+            }
+            Covering {
+                name: "draft".to_string(),
+                entries: Vec::new(),
+            }
+            .write(&repo)
+            .unwrap();
+
+            let removed = remove_covering(&repo, "draft").unwrap();
+
+            assert!(!removed.was_head, "{case}");
+            assert!(!repo.coverings_dir().join("draft").exists(), "{case}");
+            fs::remove_dir_all(repo.root).unwrap();
+        }
+    }
+
+    #[test]
+    fn covering_removal_warns_for_a_surviving_iterator() {
+        let repo = temp_repo("rm-iterator-warning");
+        initialize_test_repo(&repo);
+        Covering {
+            name: "draft".to_string(),
+            entries: Vec::new(),
+        }
+        .write(&repo)
+        .unwrap();
+        Iter {
+            name: "review pass".to_string(),
+            covering: "draft".to_string(),
+            order: Order::File,
+            label: None,
+            cursor: None,
+            tasks: Vec::new(),
+        }
+        .write(&repo)
+        .unwrap();
+
+        let removed = remove_covering(&repo, "draft").unwrap();
+
+        assert!(!repo.coverings_dir().join("draft").exists());
+        assert!(!removed.had_selection_policy);
+        assert_eq!(removed.iterator_warnings.len(), 1);
+        assert!(removed.iterator_warnings[0]
+            .contains("iterator 'review pass' originated from covering 'draft'"));
+        assert!(removed.iterator_warnings[0].contains("remains usable after removal"));
+        assert!(removed.iterator_warnings[0].contains("covmap iter 'review pass' rm"));
+        assert_eq!(Iter::read(&repo, "review pass").unwrap().covering, "draft");
+        fs::remove_dir_all(repo.root).unwrap();
+    }
+
+    #[test]
+    fn covering_removal_warns_but_proceeds_for_a_malformed_iterator() {
+        let repo = temp_repo("rm-malformed-iterator");
+        initialize_test_repo(&repo);
+        Covering {
+            name: "draft".to_string(),
+            entries: Vec::new(),
+        }
+        .write(&repo)
+        .unwrap();
+        let malformed = repo.iterators_dir().join("broken");
+        fs::create_dir_all(repo.iterators_dir()).unwrap();
+        fs::write(&malformed, "malformed\n").unwrap();
+
+        let removed = remove_covering(&repo, "draft").unwrap();
+
+        assert!(!repo.coverings_dir().join("draft").exists());
+        assert!(malformed.exists());
+        assert_eq!(removed.iterator_warnings.len(), 1);
+        assert!(removed.iterator_warnings[0].contains(&malformed.display().to_string()));
+        assert!(removed.iterator_warnings[0].contains("iterator state is advisory"));
+        fs::remove_dir_all(repo.root).unwrap();
+    }
+
+    #[test]
+    fn covering_removal_warns_when_iterator_inventory_is_not_a_directory() {
+        let repo = temp_repo("rm-iterator-inventory-file");
+        initialize_test_repo(&repo);
+        Covering {
+            name: "draft".to_string(),
+            entries: Vec::new(),
+        }
+        .write(&repo)
+        .unwrap();
+        fs::write(repo.iterators_dir(), "not-a-directory\n").unwrap();
+
+        let removed = remove_covering(&repo, "draft").unwrap();
+
+        assert!(!repo.coverings_dir().join("draft").exists());
+        assert_eq!(removed.iterator_warnings.len(), 1);
+        assert!(removed.iterator_warnings[0].contains(&repo.iterators_dir().display().to_string()));
+        assert!(removed.iterator_warnings[0].contains("not a directory"));
+        fs::remove_dir_all(repo.root).unwrap();
+    }
+
+    #[test]
+    fn covering_removal_aborts_when_connection_inventory_is_malformed() {
+        let repo = temp_repo("rm-malformed-connection");
+        initialize_test_repo(&repo);
+        Covering {
+            name: "draft".to_string(),
+            entries: Vec::new(),
+        }
+        .write(&repo)
+        .unwrap();
+        let malformed = repo.connections_dir().join("broken");
+        fs::write(&malformed, "# source_covering=other\nmalformed\n").unwrap();
+
+        let error = remove_covering(&repo, "draft").unwrap_err();
+        let message = error.to_string();
+
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert!(repo.coverings_dir().join("draft").exists());
+        assert!(malformed.exists());
+        assert!(message.contains(&malformed.display().to_string()));
+        assert!(message.contains("blocked for every covering"));
+        assert!(message.contains("`covmap disconnect` also refuses malformed refs"));
+        fs::remove_dir_all(repo.root).unwrap();
+    }
+
+    #[test]
+    fn covering_removal_aborts_when_connection_inventory_is_not_a_directory() {
+        let repo = temp_repo("rm-connection-inventory-file");
+        initialize_test_repo(&repo);
+        Covering {
+            name: "draft".to_string(),
+            entries: Vec::new(),
+        }
+        .write(&repo)
+        .unwrap();
+        fs::remove_dir(repo.connections_dir()).unwrap();
+        fs::write(repo.connections_dir(), "not-a-directory\n").unwrap();
+
+        let error = remove_covering(&repo, "draft").unwrap_err();
+
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert!(repo.coverings_dir().join("draft").exists());
+        assert!(error
+            .to_string()
+            .contains(&repo.connections_dir().display().to_string()));
+        assert!(error.to_string().contains("not a directory"));
+        fs::remove_dir_all(repo.root).unwrap();
+    }
+
+    #[test]
+    fn covering_removal_reports_a_missing_covering_cleanly() {
+        let repo = temp_repo("rm-missing-covering");
+        initialize_test_repo(&repo);
+
+        let error = remove_covering(&repo, "absent").unwrap_err();
+
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
+        assert_eq!(error.to_string(), "no such covering 'absent'");
+        fs::remove_dir_all(repo.root).unwrap();
     }
 
     #[test]
