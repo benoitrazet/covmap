@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Smoke test for covmap. Exercises:
 #   init -> cover -> atomic multi-cut -> merge -> connect -> link -> fsck
-#   -> review surfaces -> label -> drift -> prune -> rename repair -> disconnect
+#   -> review surfaces -> label -> drift -> prune -> rename repair -> typed removal
 #   -> dependency-aware covering removal
 #
 # Operates in a temp dir; never modifies the checked-in fixtures.
@@ -148,7 +148,7 @@ mv "$WORK/spec/.covmap/objects.available" "$WORK/spec/.covmap/objects"
 ( cd "$WORK/spec" && "$COVMAP_BIN" iter cache_probe new main )
 [[ $(find "$WORK/spec/.covmap/objects" -type f | wc -l | tr -d ' ') == "2" ]] \
   || { echo "  FAIL: iter new did not retain both missing task objects"; exit 1; }
-( cd "$WORK/spec" && "$COVMAP_BIN" iter cache_probe rm )
+( cd "$WORK/spec" && "$COVMAP_BIN" rm iterator cache_probe | grep -qF "removed iterator 'cache_probe' (covering untouched)" )
 rm -rf "$WORK/spec/.covmap/objects"/*
 ( cd "$WORK/spec" && "$COVMAP_BIN" fsck --offline --hydrate )
 [[ $(find "$WORK/spec/.covmap/objects" -type f | wc -l | tr -d ' ') == "2" ]] \
@@ -288,11 +288,11 @@ ITER_AUDIT=$(cd "$WORK/spec" && "$COVMAP_BIN" iter message_probe peek --all)
   || { echo "  FAIL: iterator plumbing changed row cardinality"; exit 1; }
 printf '%s\n' "$ITER_AUDIT" | grep -qF 'iterator verdict\n\nvalidation details' \
   || { echo "  FAIL: repeated iterator messages were not escaped on one line"; exit 1; }
-( cd "$WORK/spec" && "$COVMAP_BIN" iter message_probe rm >/dev/null )
+( cd "$WORK/spec" && "$COVMAP_BIN" rm iterator message_probe >/dev/null )
 
 hr "unbound peer degrades inspection but blocks target mutation"
 ( cd "$WORK/spec" && "$COVMAP_BIN" connect main impl:main disposable_peer_ref )
-( cd "$WORK/spec" && "$COVMAP_BIN" peer unbind impl )
+( cd "$WORK/spec" && "$COVMAP_BIN" rm peer impl | grep -qF "removed peer binding 'impl'" )
 UNBOUND_STATUS=$( cd "$WORK/spec" && "$COVMAP_BIN" status )
 printf '%s\n' "$UNBOUND_STATUS" | grep -qF "unavailable: peer 'impl' is not bound"
 printf '%s\n' "$UNBOUND_STATUS" | grep -qF "0 source-broken, target unchecked"
@@ -315,9 +315,9 @@ RESOLVE_ERR="$WORK/resolve.err"
   | awk -F '\t' 'NF == 5 && $3 == "" && $4 == "" { ok++ } END { exit ok == 2 ? 0 : 1 }' )
 grep -qF "peer 'impl' is unavailable" "$RESOLVE_ERR" \
   || { echo "  FAIL: resolved plumbing did not warn about the unbound peer"; exit 1; }
-( cd "$WORK/spec" && "$COVMAP_BIN" disconnect disposable_peer_ref )
+( cd "$WORK/spec" && "$COVMAP_BIN" rm connection disposable_peer_ref )
 [[ ! -e "$WORK/spec/.covmap/connections/disposable_peer_ref" ]] \
-  || { echo "  FAIL: disconnect required an external peer binding"; exit 1; }
+  || { echo "  FAIL: connection removal required an external peer binding"; exit 1; }
 if ( cd "$WORK/spec" && "$COVMAP_BIN" link widget_links "$INC" "$RS" >/dev/null 2>&1 ); then
   echo "  FAIL: link accepted an unbound target peer"
   exit 1
@@ -366,6 +366,15 @@ LS_HELP=$( "$COVMAP_BIN" ls --help )
 printf '%s\n' "$LS_HELP" | grep -qF "list segments, optionally narrowed to regions" \
   && printf '%s\n' "$TOP_HELP" | grep -qF "list segments, optionally narrowed to regions" \
   || { echo "  FAIL: focused and top-level ls help disagree"; exit 1; }
+HTML_HELP=$( "$COVMAP_BIN" html --help )
+printf '%s\n' "$HTML_HELP" | grep -qF "render a static HTML browser" \
+  && printf '%s\n' "$HTML_HELP" | grep -qF "auto-selected if only one exists" \
+  || { echo "  FAIL: focused html help omitted selection behavior"; exit 1; }
+ITER_HELP=$( "$COVMAP_BIN" iter --help )
+for expected in "new <C>" "next/current" "done/skip" "choose <addr>" "rewind [<addr>]" "status | finished" "covmap rm iterator <I>"; do
+  printf '%s\n' "$ITER_HELP" | grep -qF "$expected" \
+    || { echo "  FAIL: focused iterator help omitted '$expected'"; exit 1; }
+done
 if CONNECTION_ARITY_ERROR=$( cd "$WORK/spec" \
   && "$COVMAP_BIN" show widget_links aaa 2>&1 ); then
   echo "  FAIL: show connection accepted one endpoint"
@@ -479,7 +488,7 @@ ITER_CURRENT_COMPACT=$( cd "$WORK/spec" \
 ITER_PEEK=$( cd "$WORK/spec" && "$COVMAP_BIN" iter content_probe peek )
 ! printf '%s\n' "$ITER_PEEK" | grep -q -- '^--- content ' \
   || { echo "  FAIL: iterator peek stopped being compact by default"; exit 1; }
-( cd "$WORK/spec" && "$COVMAP_BIN" iter content_probe rm >/dev/null )
+( cd "$WORK/spec" && "$COVMAP_BIN" rm iterator content_probe >/dev/null )
 
 REGION_LINKED=$( cd "$WORK/spec" && "$COVMAP_BIN" ls -l main widget.md:10..13 --linked )
 [[ $(printf '%s\n' "$REGION_LINKED" | wc -l | tr -d ' ') == "1" \
@@ -742,42 +751,42 @@ ACTUAL_SECOND_NOTE=$(printf '%s\n' "$SELF_AUDIT_LINKS" \
   || { echo "  FAIL: fan-out repair changed the second link note"; exit 1; }
 ( cd "$WORK/spec" && "$COVMAP_BIN" fsck )
 
-hr "unlink accepts exact @name endpoints"
-( cd "$WORK/spec" && "$COVMAP_BIN" unlink self_audit @audit-source-next @audit-target-next )
+hr "rm link accepts exact @name endpoints"
+( cd "$WORK/spec" && "$COVMAP_BIN" rm link self_audit @audit-source-next @audit-target-next | grep -qF "removed link '@audit-source-next' -> '@audit-target-next' from connection 'self_audit'" )
 [[ $( cd "$WORK/spec" && "$COVMAP_BIN" ls-links self_audit | wc -l | tr -d ' ' ) == "1" ]] \
-  || { echo "  FAIL: name-addressed unlink did not remove the link"; exit 1; }
+  || { echo "  FAIL: name-addressed rm link did not remove the link"; exit 1; }
 ( cd "$WORK/spec" && "$COVMAP_BIN" link self_audit @audit-source-next @audit-target-next -m "$REPAIR_NOTE" )
 
-hr "disconnect removes only the connection ref and warns about the default report"
+hr "rm connection removes only the ref and warns about the default report"
 ( cd "$WORK/spec" && "$COVMAP_BIN" html --connection self_audit )
-OBJECTS_BEFORE_DISCONNECT=$(find "$WORK/spec/.covmap/objects" -type f | wc -l | tr -d ' ')
-COVERINGS_BEFORE_DISCONNECT=$(find "$WORK/spec/.covmap/coverings" -type f | wc -l | tr -d ' ')
-DISCONNECT_OUT=$( cd "$WORK/spec" && "$COVMAP_BIN" disconnect self_audit 2>&1 )
-printf '%s\n' "$DISCONNECT_OUT"
-printf '%s\n' "$DISCONNECT_OUT" | grep -qF "removed 2 link(s) from main -> main (self-map)" \
-  || { echo "  FAIL: disconnect summary omitted link count or coverings"; exit 1; }
-printf '%s\n' "$DISCONNECT_OUT" | grep -qF ".covmap/report.html may be stale" \
-  || { echo "  FAIL: disconnect did not warn about the default report"; exit 1; }
+OBJECTS_BEFORE_CONNECTION_RM=$(find "$WORK/spec/.covmap/objects" -type f | wc -l | tr -d ' ')
+COVERINGS_BEFORE_CONNECTION_RM=$(find "$WORK/spec/.covmap/coverings" -type f | wc -l | tr -d ' ')
+CONNECTION_RM_OUT=$( cd "$WORK/spec" && "$COVMAP_BIN" rm connection self_audit 2>&1 )
+printf '%s\n' "$CONNECTION_RM_OUT"
+printf '%s\n' "$CONNECTION_RM_OUT" | grep -qF "removed connection 'self_audit': 2 link(s) from main -> main (self-map)" \
+  || { echo "  FAIL: connection removal summary omitted link count or coverings"; exit 1; }
+printf '%s\n' "$CONNECTION_RM_OUT" | grep -qF ".covmap/report.html may be stale" \
+  || { echo "  FAIL: connection removal did not warn about the default report"; exit 1; }
 [[ ! -e "$WORK/spec/.covmap/connections/self_audit" ]] \
-  || { echo "  FAIL: disconnect left the connection ref behind"; exit 1; }
-[[ $(find "$WORK/spec/.covmap/objects" -type f | wc -l | tr -d ' ') == "$OBJECTS_BEFORE_DISCONNECT" ]] \
-  || { echo "  FAIL: disconnect changed the object store"; exit 1; }
-[[ $(find "$WORK/spec/.covmap/coverings" -type f | wc -l | tr -d ' ') == "$COVERINGS_BEFORE_DISCONNECT" ]] \
-  || { echo "  FAIL: disconnect changed a covering"; exit 1; }
+  || { echo "  FAIL: rm connection left the ref behind"; exit 1; }
+[[ $(find "$WORK/spec/.covmap/objects" -type f | wc -l | tr -d ' ') == "$OBJECTS_BEFORE_CONNECTION_RM" ]] \
+  || { echo "  FAIL: rm connection changed the object store"; exit 1; }
+[[ $(find "$WORK/spec/.covmap/coverings" -type f | wc -l | tr -d ' ') == "$COVERINGS_BEFORE_CONNECTION_RM" ]] \
+  || { echo "  FAIL: rm connection changed a covering"; exit 1; }
 if ( cd "$WORK/spec" && "$COVMAP_BIN" show self_audit >/dev/null 2>&1 ); then
-  echo "  FAIL: disconnected connection is still showable"
+  echo "  FAIL: removed connection is still showable"
   exit 1
 fi
 
-hr "disconnect refuses to delete a malformed connection ref"
+hr "rm connection refuses to delete a malformed ref"
 printf '# source_covering=main\nmalformed-link\n' > "$WORK/spec/.covmap/connections/malformed"
-if ( cd "$WORK/spec" && "$COVMAP_BIN" disconnect malformed >/dev/null 2>&1 ); then
+if ( cd "$WORK/spec" && "$COVMAP_BIN" rm connection malformed >/dev/null 2>&1 ); then
   echo "  FAIL: malformed connection was silently deleted"
   exit 1
 fi
 [[ -e "$WORK/spec/.covmap/connections/malformed" ]] \
   || { echo "  FAIL: malformed connection ref was deleted"; exit 1; }
-if MALFORMED_CONNECTION_RM_OUT=$( cd "$WORK/spec" && "$COVMAP_BIN" rm main 2>&1 ); then
+if MALFORMED_CONNECTION_RM_OUT=$( cd "$WORK/spec" && "$COVMAP_BIN" rm covering main 2>&1 ); then
   echo "  FAIL: rm ignored malformed connection inventory"
   exit 1
 fi
@@ -787,14 +796,14 @@ printf '%s\n' "$MALFORMED_CONNECTION_RM_OUT" \
 printf '%s\n' "$MALFORMED_CONNECTION_RM_OUT" | grep -qF "blocked for every covering" \
   || { echo "  FAIL: rm did not explain malformed-connection scope"; exit 1; }
 printf '%s\n' "$MALFORMED_CONNECTION_RM_OUT" \
-  | grep -qF "\`covmap disconnect\` also refuses malformed refs" \
+  | grep -qF "\`covmap rm connection\` also refuses malformed refs" \
   || { echo "  FAIL: rm did not explain malformed-connection recovery"; exit 1; }
 rm "$WORK/spec/.covmap/connections/malformed"
 
-hr "rm refuses connection dependencies and preserves advisory iterators"
-"$COVMAP_BIN" rm --help | grep -qF "rm <covering>" \
+hr "typed rm refuses dependencies and preserves advisory iterators"
+"$COVMAP_BIN" rm --help | grep -qF "rm covering <C>" \
   || { echo "  FAIL: focused help omitted covering rm"; exit 1; }
-if MISSING_RM_OUT=$( cd "$WORK/spec" && "$COVMAP_BIN" rm absent 2>&1 ); then
+if MISSING_RM_OUT=$( cd "$WORK/spec" && "$COVMAP_BIN" rm covering absent 2>&1 ); then
   echo "  FAIL: rm accepted a nonexistent covering"
   exit 1
 fi
@@ -808,13 +817,13 @@ printf 'explicit removal\n' > "$EXPLICIT_RM_REPO/source.txt"
 ( cd "$EXPLICIT_RM_REPO" && "$COVMAP_BIN" init >/dev/null \
   && printf '/source.txt\n' > .covmap/include \
   && "$COVMAP_BIN" cover >/dev/null )
-EXPLICIT_HEAD_OUT=$( cd "$EXPLICIT_RM_REPO" && "$COVMAP_BIN" rm main 2>&1 )
+EXPLICIT_HEAD_OUT=$( cd "$EXPLICIT_RM_REPO" && "$COVMAP_BIN" rm covering main 2>&1 )
 printf '%s\n' "$EXPLICIT_HEAD_OUT" | grep -qF "HEAD still names removed covering 'main'" \
   || { echo "  FAIL: explicit removal of HEAD's target omitted the unborn note"; exit 1; }
 ( cd "$EXPLICIT_RM_REPO" && "$COVMAP_BIN" cover >/dev/null \
   && "$COVMAP_BIN" cover draft >/dev/null )
 printf 'not a valid covering name\n' > "$EXPLICIT_RM_REPO/.covmap/HEAD"
-if EXPLICIT_BAD_HEAD_OUT=$( cd "$EXPLICIT_RM_REPO" && "$COVMAP_BIN" rm draft 2>&1 ); then
+if EXPLICIT_BAD_HEAD_OUT=$( cd "$EXPLICIT_RM_REPO" && "$COVMAP_BIN" rm covering draft 2>&1 ); then
   :
 else
   echo "  FAIL: explicit-name rm depended on readable HEAD"
@@ -834,7 +843,7 @@ mkdir -p "$WORK/spec/.covmap/selections/retired"
 printf '/errors.md\n' > "$WORK/spec/.covmap/selections/retired/include"
 ( cd "$WORK/spec" && "$COVMAP_BIN" iter retirement new retired >/dev/null )
 ( cd "$WORK/spec" && "$COVMAP_BIN" connect retired main retirement_map >/dev/null )
-if CONNECTION_DEP_OUT=$( cd "$WORK/spec" && "$COVMAP_BIN" rm retired 2>&1 ); then
+if CONNECTION_DEP_OUT=$( cd "$WORK/spec" && "$COVMAP_BIN" rm covering retired 2>&1 ); then
   echo "  FAIL: rm accepted a connection dependency"
   exit 1
 fi
@@ -844,11 +853,11 @@ printf '%s\n' "$CONNECTION_DEP_OUT" | grep -qF "iterator 'retirement'" \
   && { echo "  FAIL: blocked rm reported an advisory iterator"; exit 1; }
 [[ -e "$WORK/spec/.covmap/coverings/retired" ]] \
   || { echo "  FAIL: blocked rm changed the covering"; exit 1; }
-( cd "$WORK/spec" && "$COVMAP_BIN" disconnect retirement_map >/dev/null )
+( cd "$WORK/spec" && "$COVMAP_BIN" rm connection retirement_map >/dev/null )
 
 OBJECTS_BEFORE_REMOVE=$(find "$WORK/spec/.covmap/objects" -type f | wc -l | tr -d ' ')
 HEAD_BEFORE_REMOVE=$(cat "$WORK/spec/.covmap/HEAD")
-RM_OUT=$( cd "$WORK/spec" && "$COVMAP_BIN" rm retired 2>&1 )
+RM_OUT=$( cd "$WORK/spec" && "$COVMAP_BIN" rm covering retired 2>&1 )
 printf '%s\n' "$RM_OUT"
 printf '%s\n' "$RM_OUT" | grep -qF "removed covering 'retired'; it had 2 segment(s)" \
   || { echo "  FAIL: removal summary omitted covering and segment count"; exit 1; }
@@ -877,7 +886,7 @@ printf '%s\n' "$RM_OUT" \
 hr "rm warns but proceeds when iterator state is malformed"
 ( cd "$WORK/spec" && "$COVMAP_BIN" cover warning_only >/dev/null )
 printf 'malformed-iterator\n' > "$WORK/spec/.covmap/iterators/malformed_warning"
-MALFORMED_ITER_RM_OUT=$( cd "$WORK/spec" && "$COVMAP_BIN" rm warning_only 2>&1 )
+MALFORMED_ITER_RM_OUT=$( cd "$WORK/spec" && "$COVMAP_BIN" rm covering warning_only 2>&1 )
 printf '%s\n' "$MALFORMED_ITER_RM_OUT" | grep -qF ".covmap/iterators/malformed_warning" \
   || { echo "  FAIL: rm did not identify malformed iterator state"; exit 1; }
 printf '%s\n' "$MALFORMED_ITER_RM_OUT" | grep -qF "iterator state is advisory" \
@@ -893,7 +902,7 @@ printf 'recreate me\n' > "$HEAD_LIFECYCLE/source.txt"
 ( cd "$HEAD_LIFECYCLE" && "$COVMAP_BIN" init >/dev/null \
   && printf '/source.txt\n' > .covmap/include \
   && "$COVMAP_BIN" cover >/dev/null \
-  && "$COVMAP_BIN" rm HEAD >/dev/null )
+  && "$COVMAP_BIN" rm covering HEAD >/dev/null )
 [[ $(cat "$HEAD_LIFECYCLE/.covmap/HEAD") == "main" \
   && ! -e "$HEAD_LIFECYCLE/.covmap/coverings/main" ]] \
   || { echo "  FAIL: removing HEAD did not leave the expected unborn default"; exit 1; }
@@ -910,7 +919,7 @@ printf '%s\n' "$UNBORN_ITER_OUT" | grep -qF "covering 'main' not found" \
 
 hr "rm refuses to delete a malformed covering ref"
 printf 'malformed-covering-row\n' > "$WORK/spec/.covmap/coverings/malformed"
-if ( cd "$WORK/spec" && "$COVMAP_BIN" rm malformed >/dev/null 2>&1 ); then
+if ( cd "$WORK/spec" && "$COVMAP_BIN" rm covering malformed >/dev/null 2>&1 ); then
   echo "  FAIL: malformed covering was silently deleted"
   exit 1
 fi

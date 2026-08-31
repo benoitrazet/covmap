@@ -17,7 +17,7 @@ report and use the Compare view to navigate requirement ↔ justification.
 ## req1 — Cover a single repository
 covmap shall partition a repository into segments, forming a covering —
 the basic unit on which all mapping and analysis is built. A covering shall
-have an explicit `rm` operation that deletes its successfully read ref after
+have an explicit removal operation that deletes its successfully read ref after
 proving no local connection names it as source or same-repository target.
 Iterators recording it as origin warn but do not block. Removal shall leave
 objects, input-selection policy, `HEAD`, iterators, other refs, and reports
@@ -102,7 +102,7 @@ for mapped segments, so the link is resilient to content edits) or by
 segment hash. Renaming or clearing a segment name shall remain a
 covering-local operation: covmap shall not rewrite connection refs
 implicitly, and shall instead diagnose discoverable exact `@old` endpoints
-and offer an explicit repair using ordinary link and unlink operations when
+and offer an explicit repair using ordinary link addition and removal when
 that repair is safe. Subdivision shall likewise diagnose discoverable local
 connection effects without rewriting refs: a name endpoint continues to
 resolve but narrows to the first fragment, while a hash endpoint to the
@@ -181,9 +181,9 @@ accepted. A bare hash prefix shall resolve over the union of hashes in every
 local covering ref and retained cache objects, deduplicating repeated
 references to the same full hash; it shall therefore remain usable for a clean
 live segment when the cache is empty. A covering-qualified hash shall constrain
-resolution to that covering. Within `link` and `unlink`, each endpoint operand
-shall accept a name, hash prefix, or position resolved against that side's
-covering.
+resolution to that covering. During link addition and removal, each endpoint
+operand shall accept a name, hash prefix, or position resolved against that
+side's covering.
 For `split`, an exact colon-free covered-file path shall outrank hash-prefix
 interpretation and permit cuts across that file; a selector containing `:`
 shall use positional-address syntax, and a bare file selector shall use HEAD.
@@ -281,9 +281,9 @@ append-only — each frozen task's content stays retrievable even after the
 covering is edited or deleted. Iterator creation shall ensure every frozen
 task object is present; unlike a live covering entry, a deleted covering
 cannot later reconstruct that task from source coordinates. It shall
-remain operationally independent if its source covering becomes unavailable,
-including after supported `rm`: removal shall warn about the recorded origin
-but proceed, and `fsck` shall not treat the absent origin as an iterator error.
+remain operationally independent after supported covering removal even if its
+source covering becomes unavailable. Removal shall warn about the recorded
+origin but proceed; `fsck` shall not treat an absent origin as an iterator error.
 The iterator shall guarantee the following form of
 **complete enumeration**:
 `next` advances to the first pending task in the frozen order and is

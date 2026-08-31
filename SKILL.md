@@ -61,7 +61,7 @@ by default.
   `.covmap/local/peers` file binds that alias to a path in one checkout;
   `.` is the implicit same-repository peer. Each endpoint is a segment name
   (`@name`, resilient to content edits) or a segment hash (legacy /
-  anonymous). `disconnect` deletes only the connection ref.
+  anonymous). Removing a connection deletes only its ref.
 - **Segment hash identity is content-only.** Equal content has the same hash
   regardless of label. Labels and names are covering-local metadata and do
   not affect the segment hash.
@@ -137,7 +137,7 @@ are unique.
 | ------- | ------- | ------------ |
 | `covmap init` | Create `.covmap/` in cwd. | no |
 | `covmap cover [<C>]` | Add a whole-file `unknown` segment for every selected file not yet covered. **Idempotent and additive — never overwrites refined segments.** Read unmatched-include and policy-drift warnings. | yes |
-| `covmap rm <C>` | Remove one covering ref after connection checks. Run listed `disconnect` cleanup first; iterator warnings are advisory. Objects, selection policy, `HEAD`, iterators, and reports remain. | **yes** |
+| `covmap rm covering <C>` / `connection <K>` / `link <K> <A> <B>` / `iterator <I>` / `peer <alias>` | Remove exactly one typed entity. Existing dependency, retention, endpoint-resolution, and stale-report behavior is preserved. | **yes** |
 | `covmap hydrate [<C>]` | Verify live source against covering hashes and atomically recreate missing cache objects; omitted `<C>` means every covering. | **yes** |
 | `covmap status [<C>]` | Per-covering summary + drift + per-connection broken count and source/target **coverage** of concrete segment occurrences. | **yes** |
 | `covmap ls [-l] [<C>] [<region> ...] [--label <l>] [--linked\|--unlinked]` | List segments of `C`, optionally narrowed to the union of several file/range **regions** and intersected with a label or locally discoverable outgoing/incoming link status. | yes |
@@ -151,11 +151,9 @@ are unique.
 | `covmap merge <C>:<addr1> <C>:<addr2> [<label>]` | Merge two adjacent addressed segments. The merged segment inherits the single surviving name (left wins if both named). | yes |
 | `covmap recut <C>:<addr>` | Refresh the addressed segment's hash from current disk bytes (boundaries unchanged). A named segment keeps its name, so connections by `@name` stay intact. | yes |
 | `covmap recut --remap [<C>[:<addr>]] [--threshold <f>]` | **Diff-remap + fingerprint.** Reconstruct each selected file from the covering, diff against disk, and re-fit every line-aligned segment's boundaries through the unchanged regions — following inserts/deletes automatically and preserving names. Use for **boundary drift** (lines added/removed). Per-file all-or-nothing. For a moved/rewritten segment it can't place, prints a **propose-only** fingerprint relocation guess (ranked, scored; `--threshold` default 0.4). | **yes** |
-| `covmap peer bind <alias> <path>` / `peer ls` / `peer rename <old> <new>` / `peer unbind <alias>` | Manage checkout-local resolution for stable peer aliases. | yes |
+| `covmap peer bind <alias> <path>` / `peer ls` / `peer rename <old> <new>` | Manage checkout-local resolution for stable peer aliases. | yes |
 | `covmap connect <C_A> [<peer>:]<C_B> [<K>]` | Create an empty connection. Omit `<peer>:` for a same-repository target (`connect main main audit`). | yes |
-| `covmap disconnect <K>` | Delete only connection ref `K`; coverings and objects are untouched. Regenerate the default HTML report if warned that it may be stale. | yes |
 | `covmap link <K> <A> <B> [-m <msg>]...` | Add a link. Repeated messages form blank-line-separated paragraphs in one multiline note. `<A>`/`<B>` are segment addresses (`@name`, hash prefix, or position); a named segment is stored by `@name` so the link survives content edits. Re-linking with a new message updates the note, `-m ""` clears it, and a bare re-link keeps it. | no |
-| `covmap unlink <K> <A> <B>` | Remove a link using `@name`, a hash prefix, or a position on each side. | no |
 | `covmap prune <K>` | Drop links whose endpoints have disappeared from their coverings. | yes |
 | `covmap iter [<name> <verb> ...]` | **Freeze a covering into an ordered, resumable worklist.** Bare `iter` lists all iterators; see "Work a covering as a worklist" below. | yes |
 | `covmap migrate [--recover-covering <legacy>]...` | Upgrade supported legacy repositories to the current format. Recovery identifies an otherwise-unreferenced unsafe legacy ref; covmap derives the replacement name. | yes |
@@ -184,7 +182,7 @@ are unique.
   that position (unique by the partition invariant). The friendliest,
   least brittle handle: it depends only on where the text is, not on a
   hash. Commands that take a segment address (`merge`, `recut`, `label`,
-  `name`, `show`, `link`, `unlink`, …) accept all three forms.
+  `name`, `show`, link addition and removal, …) accept all three forms.
 - `split` additionally accepts an exact covered-file selector. Compare
   `covmap split main:spec.md:40 45` (one selected segment) with
   `covmap split main:spec.md 40 75` (two file-level cuts, possibly in
@@ -192,7 +190,7 @@ are unique.
 - Bare `<C>` (no colon) — covering ref by name. `HEAD` resolves to
   the covering named in `.covmap/HEAD`.
 
-For `link`/`unlink` the two endpoints are resolved against the
+For link addition and removal, the two endpoints are resolved against the
 connection's **own** source and target coverings (which may live in
 different repos), so a bare `@name` / hash / `file:line` is the natural
 form — `covmap link K @src-seg @tgt-seg`. A `<C>:` prefix is accepted but
@@ -425,8 +423,8 @@ The two kinds of drift you will see:
   affected segment with `covmap recut <C>:<h>` to update the hash. If
   the segment is **named** (`@name`), connections referencing it stay
   intact across the recut — no relinking needed. If the segment is
-  anonymous (linked by hash), `unlink`/`link` to point connections at
-  the new hash.
+  anonymous (linked by hash), add the replacement link and then remove the
+  old one.
 - **Boundary drift** (lines added/removed inside a segment). Plain `recut`
   may refuse, or may still fit while capturing the wrong lines. Run
   `covmap recut --remap <C>` to re-fit surviving segments automatically
@@ -442,8 +440,9 @@ Steps:
    `recut --remap <C>` (boundaries shifted); manually merge/split if unresolved.
    Read the new bytes with `covmap show <C>:<new_hash>` to confirm it still
    matches.
-4. Only for **anonymous** (hash-linked) segments: `unlink` the old link,
-   `link` the new one. Named (`@name`) segments need no relinking.
+4. Only for **anonymous** (hash-linked) segments: add the replacement link,
+   verify it, then remove the stale one. Named (`@name`) segments need no
+   relinking.
 5. Run `covmap prune <K>` to drop any genuinely-abandoned links.
 6. Confirm with `covmap status` (broken count = 0, drift = clean).
 
@@ -467,13 +466,13 @@ before removing any stale pair, preserving each link note:
 ```text
 --- covmap repair begin ---
 covmap link 'K' '@new' '@target' -m 'existing note'
-covmap unlink 'K' '@old' '@target'
+covmap rm link 'K' '@old' '@target'
 --- covmap repair end ---
 ```
 
 Do not invent a repair when no block is emitted: the far endpoint may already
 be broken or the replacement pair may exist. Clearing a name has no generic
-replacement, so use the printed `unlink` command if the stale link should be
+replacement, so use the printed removal command if the stale link should be
 removed. Connections stored in another repository and pointing inbound cannot
 be discovered locally; inspect those source repositories separately.
 
@@ -516,7 +515,7 @@ be placed by diff-remap (typically because the segment was *moved*),
 most similar line range in the new file, with a match score, e.g.
 
 ```
-@audit-retention: policy.md:13..15  (98% match)  — covmap unlink/link to relocate
+@audit-retention: policy.md:13..15  (98% match)  — add the replacement link, then remove the stale link
 ```
 
 This changes nothing on its own — a score is a likelihood, not a proof.
@@ -658,8 +657,9 @@ to a task by `@name` or hash prefix — pick one you saw in `peek`), `status`
 (`23/40 resolved (20 done, 3 skipped) — active <handle>`, or `— finished`
 when nothing is pending — the fraction counts resolved = done+skipped, so
 it hits total exactly when the sweep is done), `rewind [<addr>]` (reset a
-`done`/`skipped` task back to `pending`), `rm` (delete the iterator — never
-touches the covering). This is playground task T8. There is at most one
+`done`/`skipped` task back to `pending`). Remove the iterator with
+`covmap rm iterator <I>`; this never touches the covering. This is playground
+task T8. There is at most one
 active task at a time (a single cursor), which is why `status` names it
 rather than counting it.
 
@@ -672,37 +672,18 @@ Iterators are **not** for tracking drift — a frozen task never goes
 "stale" (its content is pinned by hash). Drift is a property of the
 covering; repair it with `recut` / `recut --remap` (workflows B, E).
 
-### G. Remove an entire covering
+### G. Remove a covering safely
 
-Use the lifecycle command, never delete the ref by hand:
+Use `covmap rm covering <C>`, never delete the ref by hand. It refuses local
+connection dependencies with exact `rm connection` cleanup commands; malformed
+connection state blocks because it may hide one. There is no cascade or force
+mode. Iterators only warn and remain usable; `rm iterator` is optional cleanup.
 
-```sh
-covmap rm scratch
-```
-
-Removal is deliberately dependency-aware. It reads every local connection,
-then refuses if `scratch` is a connection source or same-repository target.
-The diagnostic gives exact cleanup commands:
-
-```text
-connection 'scratch_map' (source) — run covmap disconnect 'scratch_map'
-```
-
-Inspect and run those commands, then retry. There is no recursive or force
-mode. A malformed local connection blocks removal repository-wide; restore it
-from Git or inspect and back it up before exceptional manual repair/removal
-because `disconnect` also refuses malformed refs.
-
-After connection checks pass, iterators are scanned best-effort. A matching
-origin warns but remains usable; `iter rm` is optional cleanup. Malformed or
-unreadable iterator state also warns without blocking.
-
-A successful removal deletes only `.covmap/coverings/<C>`. It keeps shared
-objects, `.covmap/selections/<C>/`, `HEAD`, iterators, peer bindings, other
-refs, and reports. If `HEAD` names the removed covering, it becomes an unborn
-default; `covmap cover` recreates it under the retained policy. The command
-cannot discover connections stored elsewhere and pointing inbound, so read
-that warning as part of the result. This is playground task T13.
+Success deletes only `.covmap/coverings/<C>`. Objects, selection policy,
+`HEAD`, iterators, peer bindings, other refs, and reports remain. If `HEAD`
+names the ref, `cover` can recreate that unborn default under retained policy.
+Inbound connections stored elsewhere cannot be discovered. This is playground
+task T13.
 
 ## Efficiency rules
 
@@ -711,8 +692,7 @@ that warning as part of the result. This is playground task T13.
 - **Prefer short hash prefixes** (8 chars is plenty) in commands and
   user-facing output. Use `rev-parse` to disambiguate.
 - **Do not edit `.covmap/coverings/*` or `.covmap/connections/*` by
-  hand.** Always go through CLI commands, including `rm` and
-  `disconnect` for lifecycle deletion.
+  hand.** Always go through the typed `rm` command for lifecycle deletion.
 - **Invoke each plumbing command in a pipeline** instead of stitching
   multiple porcelain commands. Plumbing is line-oriented and stable.
 - **Never `cargo build`** in a hot path; the binary at
@@ -742,7 +722,7 @@ that warning as part of the result. This is playground task T13.
   or deliberately remove it from the covering. A valid cached object does not
   make unavailable live source healthy.
 - `cannot remove covering '<C>'; dependent local connections exist` → inspect
-  and run the listed `covmap disconnect ...` commands, then retry. Iterator
+  and run the listed `covmap rm connection ...` commands, then retry. Iterator
   warnings do not block and their worklists remain usable.
 - `covmap: ambiguous: N segments match '<prefix>'` → use a longer
   prefix.

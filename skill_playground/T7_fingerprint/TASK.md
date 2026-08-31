@@ -30,7 +30,7 @@
    scored guess of where the segment's content now lives, e.g.
 
    ```
-   @audit-retention: policy.md:13..15  (NN% match)  — covmap unlink/link to relocate
+   @audit-retention: policy.md:13..15  (NN% match)  — add the replacement link, then remove the stale link
    ```
 
    Nothing is changed by this step: fingerprinting is propose-only.

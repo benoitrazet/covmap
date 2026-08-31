@@ -12,7 +12,7 @@ set -euo pipefail
 ( cd spec && "$COVMAP_BIN" label main:cache.md:10 Put      ) >/dev/null
 ( cd spec && "$COVMAP_BIN" label main:cache.md:15 Size     ) >/dev/null
 
-( cd spec && "$COVMAP_BIN" connect main "$(pwd)/../impl_rs:main" cache_links ) >/dev/null
+( cd spec && "$COVMAP_BIN" peer bind impl ../impl_rs && "$COVMAP_BIN" connect main impl:main cache_links ) >/dev/null
 IMPL_H=$( cd impl_rs && "$COVMAP_BIN" ls-segments )
 
 # Link Get, Put, Size.

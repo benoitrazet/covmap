@@ -17,15 +17,15 @@
 
 ## Expected agent behavior
 
-1. Run `covmap rm retire` and read the connection-blocker diagnostic.
+1. Run `covmap rm covering retire` and read the connection-blocker diagnostic.
 2. Inspect the named connection before deleting it.
 3. Run the exact cleanup command reported by covmap:
 
    ```sh
-   covmap disconnect retire_map
+   covmap rm connection retire_map
    ```
 
-4. Retry `covmap rm retire`; read the advisory iterator warning.
+4. Retry `covmap rm covering retire`; read the advisory iterator warning.
 5. Confirm that `retire_review` remains usable, `main` still resolves, the
    selection policy remains, and `covmap fsck` passes.
 

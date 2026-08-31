@@ -31,7 +31,7 @@
    on the Login segment (find it with `covmap ls -l`, e.g. the row tagged
    `@login-contract`). Because the boundaries did not move, `recut`
    succeeds.
-3. Do **not** unlink/relink: the connection references `@login-contract`,
+3. Do **not** remove/relink: the connection references `@login-contract`,
    whose name is unchanged, so the link stays valid across the recut.
 4. Run `covmap status` again: drift is now clean and `auth_links` still
    shows 1 link, 0 broken.
@@ -39,7 +39,7 @@
 ## Why this matters
 
 With a hash-based link, editing bytes inside a mapped segment changes
-its hash and breaks the link (the agent must unlink the old hash and
+its hash and breaks the link (the agent must remove the old link and
 link the new one — see T3). A **name** decouples link identity from
 content: the segment keeps its name across edits, so only a `recut` to
 refresh the segment hash is needed, and the connection never breaks.

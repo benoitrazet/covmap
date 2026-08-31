@@ -69,8 +69,8 @@ coverings, stored as a set of links with optional per-link notes. This
 is the "map" covmap produces. Stored separately from coverings, in the
 source repo's `.covmap/connections/<name>`. The two coverings may be in
 different repositories or the same one (even the same covering). `connect`
-creates this ref; `disconnect` removes only this ref, not either covering,
-the segment objects, or a derived report.
+creates this ref; removing the connection deletes only this ref, not either
+covering, the segment objects, or a derived report.
 
 **Connection algebra** **[T][R]** — *(recommended future direction)* the
 derived operations the model gives connections: *inverse* (`κ⁻¹`),
@@ -115,7 +115,7 @@ on which all mapping and analysis is built. A repository may carry
 several coverings at once.
 
 **Covering removal** **[R][S]** — supported deletion of one covering ref with
-`covmap rm <C>`. Local connections that use the covering as source or
+`covmap rm covering <C>`. Local connections that use the covering as source or
 same-repository target block removal; iterators only warn and remain usable.
 Objects, input-selection policy, `HEAD`, iterators, other refs, and reports
 remain untouched. If `HEAD` names the removed ref, the default covering is
@@ -191,10 +191,10 @@ segment with that name still exists (following it to whatever hash the
 segment now carries); a hash endpoint resolves iff that content still
 appears in the covering.
 
-**Disconnect** **[T][R][S]** — delete one stored connection ref after
-successfully reading it. It is the lifecycle inverse of `connect`, not a
-relation-algebra operation: it leaves both coverings, every segment object,
-and derived HTML reports untouched.
+**Connection removal** **[T][R][S]** — `covmap rm connection <K>` deletes one
+stored connection ref after successfully reading it. It is the lifecycle
+inverse of `connect`, not a relation-algebra operation: it leaves both
+coverings, every segment object, and derived HTML reports untouched.
 
 **Format version** **[R][S]** — the string in `.covmap/version` recording the
 on-disk format. covmap refuses to operate on a repository whose version
@@ -243,7 +243,8 @@ retained append-only, each frozen task's content stays retrievable even after
 the covering is edited or deleted. Stored at
 `.covmap/iterators/<name>`, a directory that was additive when introduced.
 Format 5 changes its task-note encoding to an adjacent length-prefixed stanza.
-Driven by `covmap iter <name> <verb>`. Has several sub-concepts (below).
+Driven by `covmap iter <name> <verb>`; removed by `covmap rm iterator <name>`.
+Has several sub-concepts (below).
 
 **Task** **[T][R][S]** — one entry of an **iterator**: a segment frozen at
 `new` time (its hash, location, label, and name) together with a **task
@@ -303,7 +304,8 @@ residual middle. The position-carry-forward primitive behind **diff-remap**.
 
 **Link** **[T][R][S]** — a single `(source, target)` association inside a
 connection, optionally annotated with a note supplied to `link` through
-`-m`/`--message`; removed by `unlink`. A connection is a set of links (the
+`-m`/`--message`. A link is removed explicitly from its connection. A
+connection is a set of links (the
 theory: the elements of the relation `κ ⊆ C_A × C_B`).
 
 **Link note** **[T][R][S]** — optional arbitrary multiline rationale about
@@ -418,8 +420,8 @@ code, `allow(dead_code)`, for a possible future evenness heuristic).
 project-local name a durable external connection uses instead of an absolute
 checkout path. A peer binding is ignored **local state** that resolves that
 alias to a repository in one checkout. `.` is the reserved self alias.
-`covmap peer bind`, `ls`, `rename`, and `unbind` manage the local resolution;
-renames are journaled and resumable.
+`covmap peer bind`, `ls`, and `rename` manage local resolution; `rm peer`
+removes one binding. Renames are journaled and resumable.
 
 **Plumbing / Porcelain** **[T][R][S]** — covmap has a small set of *core
 primitives*: scriptable, line-oriented commands (`hash-segment`,

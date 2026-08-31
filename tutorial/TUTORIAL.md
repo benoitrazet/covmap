@@ -356,7 +356,7 @@ contain line breaks. One invocation replaces the complete stored text and
 `-m ""` clears it. Absence remains operation-specific: annotate reads, a
 re-link preserves, and iterator resolution clears.
 
-## 9. Connect, repair a rename, and disconnect
+## 9. Connect, repair a rename, and remove
 
 A **connection** records links between segments of two coverings. Create
 it, then add links. When you link a *named* segment, covmap stores the link
@@ -406,8 +406,8 @@ The target may also be a covering in the current repository. In
 the second `main` is the target covering, and `local_preview` is the
 connection name. There is no `<peer>:` prefix because both sides are local.
 Since both covering names are also the same, `status` and `show` mark this
-relation as a self-map. It starts with no links, and `disconnect` removes only
-its connection ref:
+relation as a self-map. It starts with no links, and `rm connection` removes
+only its connection ref:
 
 ```sh
 covmap connect main main local_preview   # source covering, target covering, name
@@ -415,8 +415,8 @@ covmap show local_preview
 # connection local_preview   main -> main (self-map)
 #   0 links · source 0/7 segments · target 0/7 segments
 #   degree max-out 0, max-in 0
-covmap disconnect local_preview
-# disconnected 'local_preview': removed 0 link(s) from main -> main (self-map)
+covmap rm connection local_preview
+# removed connection 'local_preview': 0 link(s) from main -> main (self-map)
 ```
 
 Now return to the external connection created at the start of this section.
@@ -435,7 +435,7 @@ renamed @queuefull-meaning -> @queuefull-clause in covering 'main'
 connection 'queue_links': stored source endpoint '@queuefull-meaning' is now broken
 --- covmap repair begin ---
 covmap link 'queue_links' '@queuefull-clause' 'b5368af9628e9079' -m 'QueueFull guard'
-covmap unlink 'queue_links' '@queuefull-meaning' 'b5368af9628e9079'
+covmap rm link 'queue_links' '@queuefull-meaning' 'b5368af9628e9079'
 --- covmap repair end ---
 note: inbound connections stored in another repository cannot be discovered here
 ```
@@ -446,7 +446,7 @@ and they preserve the existing note byte-for-byte. The tutorial script runs
 this block and asserts that `QueueFull guard` is unchanged. If covmap reports
 a broken far endpoint or a replacement collision, it emits no repair block;
 do not invent one. A fan-out rename still emits one block, with every safe
-`link` before any `unlink`.
+replacement link before any stale-link removal.
 
 ## 10. Inspect: show, grep, diff, fsck, status
 
@@ -612,7 +612,7 @@ covmap iter plan choose @enqueue-op
 covmap iter plan skip -m "trivial — covered elsewhere"
 covmap iter plan status                  # 1/7 resolved (0 done, 1 skipped) — 6 pending, no active task
 covmap iter plan rewind @enqueue-op      # undo the skip
-covmap iter plan rm                      # discard the scratch iterator
+covmap rm iterator plan                  # discard the scratch iterator
 ```
 
 Because `choose` never changes a task's state and `rewind` can undo any
@@ -633,7 +633,7 @@ Iterators are pure overlays, so removing them leaves the covering
 untouched:
 
 ```sh
-covmap iter review rm
+covmap rm iterator review
 ```
 
 An iterator is *not* a drift tracker. `iter new` retains every frozen task's
@@ -647,7 +647,7 @@ name:
 
 ```sh
 covmap cover scratch
-covmap rm scratch
+covmap rm covering scratch
 # removed covering 'scratch'; it had 2 segment(s)
 ```
 
@@ -661,16 +661,16 @@ a source or same-repository target:
 
 ```sh
 covmap connect alt main alt_preview
-covmap rm alt
+covmap rm covering alt
 # cannot remove covering 'alt'; dependent local connections exist:
-#   connection 'alt_preview' (source) — run covmap disconnect 'alt_preview'
-covmap disconnect alt_preview
+#   connection 'alt_preview' (source) — run covmap rm connection 'alt_preview'
+covmap rm connection alt_preview
 ```
 
-After disconnecting the blocker, retry the same removal:
+After removing the blocker, retry the covering removal:
 
 ```sh
-covmap rm alt
+covmap rm covering alt
 ```
 
 The `backfill` iterator still records `alt` as its origin, but unlike a
@@ -775,7 +775,7 @@ covmap recut main:@dequeue-op          # address the segment by its name
 covmap status main                     # main is clean, still 3 links, 0 broken
 ```
 
-No unlink/relink is needed. An anonymous, hash-based link would still point to
+No link removal/relink is needed. An anonymous, hash-based link would still point to
 the old hash after the recut, so it would become broken and require explicit
 replacement.
 
@@ -818,7 +818,7 @@ covmap recut --remap
 ```
 queue.md: 1 segment boundary(ies) fall in changed regions — left untouched.
 Fingerprint proposals (confirm manually; nothing was changed):
-  @enqueue-op: queue.md:14..18  (98% match)  — covmap unlink/link to relocate
+  @enqueue-op: queue.md:14..18  (98% match)  — add the replacement link, then remove the stale link
 remap: 0 file(s) healed, 0 segment(s) refreshed, 1 unresolved
 ```
 
@@ -842,7 +842,7 @@ For an unresolved move, use this sequence:
    recut that span from the verified file, then split it at every new boundary.
 4. Reapply the recorded metadata to the correct new segments. Recreating the
    same names makes name-based links resolve again; only anonymous hash-based
-   links require unlinking and relinking.
+   links require removal and relinking.
 5. Run `covmap status`, `covmap fsck`, and `covmap show queue_links`. Finish
    only when drift is clean, no endpoint is broken, and the resolved mapping
    shows the intended source text.
@@ -914,7 +914,7 @@ the List / Source views of HEAD's covering.
 | merge / recut / label | 4, 6, 12 |
 | names (segments) | 7 |
 | annotate (segment message) | 8 |
-| connect / link / addressing / rename repair / disconnect | 9 |
+| connect / link / addressing / rename repair / typed removal | 9 |
 | show / grep / diff / fsck | 10 |
 | iterator: freeze + sweep a worklist | 11 |
 | drift: recut (named link survives) | 12 |

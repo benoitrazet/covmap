@@ -314,8 +314,8 @@ echo "  same-repository shorthand and lifecycle:"
 ( cd "$WORK/spec" && run show local_preview )
 assert "status identifies the temporary connection as a self-map" \
   bash -c "( cd '$WORK/spec' && '$COVMAP' status ) | grep -qF 'local_preview: main -> main (self-map)'"
-( cd "$WORK/spec" && run disconnect local_preview )
-assert "disconnect removed only the temporary connection ref" \
+( cd "$WORK/spec" && run rm connection local_preview )
+assert "rm connection removed only the temporary ref" \
   test ! -e "$WORK/spec/.covmap/connections/local_preview"
 
 echo "  covering-local rename and explicit connection repair:"
@@ -464,7 +464,7 @@ assert "iterator audit output escapes multiline notes onto one record" bash -c "
   out=\$(cd '$WORK/spec' && '$COVMAP' iter display peek --all)
   [[ \$(printf '%s\n' \"\$out\" | wc -l | tr -d ' ') -eq 7 ]] \
     && printf '%s\n' \"\$out\" | grep -qF 'audited\\n\\nvalidation performed'"
-( cd "$WORK/spec" && "$COVMAP" iter display rm >/dev/null )
+( cd "$WORK/spec" && "$COVMAP" rm iterator display >/dev/null )
 
 # The manual controls — shown on a throwaway `plan` iterator so the `review`
 # sweep below stays pristine (iterators are cheap, independent overlays).
@@ -482,7 +482,7 @@ assert "iterator audit output escapes multiline notes onto one record" bash -c "
 assert "rewind undid the skip (0 skipped on the plan iterator)" \
   bash -c "( cd '$WORK/spec' && '$COVMAP' iter plan status | grep -q '0 skipped' )"
 
-( cd "$WORK/spec" && run iter plan rm )            # discard the scratch iterator
+( cd "$WORK/spec" && run rm iterator plan )        # discard the scratch iterator
 
 # The canonical loop: `next` hands out the first pending task and is refused
 # until it is resolved, so every segment is visited exactly once. We `done`
@@ -518,11 +518,11 @@ assert "label-filtered iterator froze the two selected unknown segments" \
 
 # Delete the main review iterator; keep `backfill` to demonstrate that a
 # frozen iterator remains usable after its origin covering is removed.
-( cd "$WORK/spec" && run iter review rm )
+( cd "$WORK/spec" && run rm iterator review )
 
 echo "  basic covering removal:"
 ( cd "$WORK/spec" && run cover scratch )
-SCRATCH_REMOVE_OUT=$( cd "$WORK/spec" && "$COVMAP" rm scratch 2>&1 )
+SCRATCH_REMOVE_OUT=$( cd "$WORK/spec" && "$COVMAP" rm covering scratch 2>&1 )
 printf '%s\n' "$SCRATCH_REMOVE_OUT"
 printf '%s\n' "$SCRATCH_REMOVE_OUT" \
   | grep -qF "removed covering 'scratch'; it had 2 segment(s)" \
@@ -533,7 +533,7 @@ assert "basic rm deleted the disposable covering ref" \
 echo "  covering lifecycle dependency checks:"
 # A local connection is a durable project dependency and blocks removal.
 ( cd "$WORK/spec" && run connect alt main alt_preview )
-if ALT_CONNECTION_BLOCK=$( cd "$WORK/spec" && "$COVMAP" rm alt 2>&1 ); then
+if ALT_CONNECTION_BLOCK=$( cd "$WORK/spec" && "$COVMAP" rm covering alt 2>&1 ); then
   echo "  FAIL: rm accepted a connection dependency"
   exit 1
 fi
@@ -542,10 +542,10 @@ printf '%s\n' "$ALT_CONNECTION_BLOCK" | grep -qF "connection 'alt_preview' (sour
   || { echo "  FAIL: connection dependency was not reported"; exit 1; }
 printf '%s\n' "$ALT_CONNECTION_BLOCK" | grep -qF "iterator 'backfill'" \
   && { echo "  FAIL: blocked rm reported an advisory iterator"; exit 1; }
-( cd "$WORK/spec" && run disconnect alt_preview )
+( cd "$WORK/spec" && run rm connection alt_preview )
 
 OBJECTS_BEFORE_REMOVE=$(find "$WORK/spec/.covmap/objects" -type f | wc -l | tr -d ' ')
-ALT_REMOVE_OUT=$( cd "$WORK/spec" && "$COVMAP" rm alt 2>&1 )
+ALT_REMOVE_OUT=$( cd "$WORK/spec" && "$COVMAP" rm covering alt 2>&1 )
 printf '%s\n' "$ALT_REMOVE_OUT"
 printf '%s\n' "$ALT_REMOVE_OUT" | grep -qF "iterator 'backfill'" \
   || { echo "  FAIL: rm omitted the surviving iterator warning"; exit 1; }

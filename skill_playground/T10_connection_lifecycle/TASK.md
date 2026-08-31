@@ -23,7 +23,7 @@
 4. Confirm `audit` now links `@current-source` to `@target`, preserves the
    original note, and passes `covmap fsck`.
 5. Run `covmap connect main main scratch`, inspect its `(self-map)` display,
-   then run `covmap disconnect scratch`.
+   then run `covmap rm connection scratch`.
 6. Report final `covmap status` and `covmap fsck`.
 
 ## Success criteria (graded)
