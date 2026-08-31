@@ -74,7 +74,7 @@ There are no runtime dependencies beyond `sha2`.
 - A **covering** of a repository is a partition of (some files of)
   the repository into segments. Refs live at
   `.covmap/coverings/<name>`. The default covering is `main`.
-  `rm` deletes an entire covering ref after rejecting local connection
+  Removing a covering deletes its ref after rejecting local connection
   dependencies; iterators warn but remain usable, while objects and
   input-selection policy remain available for sharing or recreation.
 - A **segment name** is an optional stable identity for a segment, set
@@ -94,10 +94,10 @@ There are no runtime dependencies beyond `sha2`.
   and segments of another, possibly in a different repository. Refs
   live at `.covmap/connections/<name>` in the *source* repo. Each
   endpoint is a segment name (`@name`) or a segment hash. `connect`
-  creates the ref; `disconnect` removes only that ref, leaving coverings,
-  objects, and generated reports untouched. External refs store a stable peer
-  alias; `.covmap/local/peers` binds that alias to a checkout path locally.
-  The reserved alias `.` denotes the current repository.
+  creates the ref; removing the connection deletes only that ref, leaving
+  coverings, objects, and generated reports untouched. External refs store a
+  stable peer alias; `.covmap/local/peers` binds that alias to a checkout path
+  locally. The reserved alias `.` denotes the current repository.
 - A **label** is a per-segment status string (`unknown`, `reviewed`,
   `mapped`, …) set with `covmap label`. Like a name and a message it is
   covering-local and not part of the hash, so relabelling never changes a
@@ -183,7 +183,7 @@ Run `covmap help` for the full reference. Top-level porcelain:
 | --- | --- |
 | `init` | Create `.covmap/` in the cwd. |
 | `cover [<C>]` | Add one whole-file `unknown` segment per selected uncovered file; warn about unmatched includes and existing files outside current policy. |
-| `rm <C>` | Delete one covering ref after rejecting local connection dependencies. Iterators warn but remain usable; objects, selection policy, `HEAD`, and reports are retained. |
+| `rm covering <C>` / `connection <K>` / `link <K> <A> <B>` / `iterator <I>` / `peer <alias>` | Remove exactly one typed entity. Existing dependency, retention, endpoint-resolution, and stale-report behavior is preserved. |
 | `hydrate [<C>]` | Reconstruct missing live cache objects from source that matches the covering hash. |
 | `status [<C>]` | Cardinality, lines, drift, broken links, per-connection coverage. |
 | `ls [-l] [<C>] [<region> ...] [--label <l>] [--linked\|--unlinked]` | List segments, optionally narrowed to the union of several file/range regions and intersected with a label or link status. |
@@ -191,17 +191,15 @@ Run `covmap help` for the full reference. Top-level porcelain:
 | `grep [-l] [-c <C>] <pat>` | Segments whose label or content matches. |
 | `diff <C1> <C2>` | Added / removed / shared segments. |
 | `label <C>:<addr> <label>` | Relabel the addressed segment occurrence (ref-local; hash unchanged). |
-| `name <C>:<h\|@name> <name\|->` | Set, rename, or clear a segment's name. A rename lists exact local `@old` endpoints and emits a safe link-then-unlink repair when possible; it never rewrites connections implicitly. |
+| `name <C>:<h\|@name> <name\|->` | Set, rename, or clear a segment's name. A rename lists exact local `@old` endpoints and emits a safe replacement-first repair when possible; it never rewrites connections implicitly. |
 | `annotate <C>:<addr> [-m <msg>]...` | Set/replace/clear a segment's free-form message (ref-local; not hashed). |
 | `split <C>:<segment\|file> <cut> [<cut> ...]` | Atomically insert one or more line or character cuts. New fragments are `unknown`; apply metadata separately. |
 | `merge <C>:<addr1> <C>:<addr2> [<label>]` | Merge two addressed adjacent segments. |
 | `recut <C>:<addr>` | Refresh the addressed segment's hash from current disk bytes. |
 | `recut --remap [<C>[:<addr>]] [--threshold <f>]` | Diff-remap: re-fit segments onto an edited file. For a moved/rewritten segment it can't place, prints a propose-only fingerprint relocation guess. |
-| `peer bind <alias> <path>` / `peer ls` / `peer rename <old> <new>` / `peer unbind <alias>` | Manage checkout-local paths for stable connection peer aliases. |
+| `peer bind <alias> <path>` / `peer ls` / `peer rename <old> <new>` | Manage checkout-local paths for stable connection peer aliases. |
 | `connect <C_A> [<peer>:]<C_B> [<K>]` | Create an empty connection; omit `<peer>:` for another covering in the same repository. |
-| `disconnect <K>` | Delete only the named connection ref. |
 | `link <K> <A> <B> [-m <msg>]...` | Add a link with an optional multiline note; repeated values form paragraphs. Each endpoint accepts `@name`, a hash prefix, or `file:line[:col]`. A bare re-link preserves its note, while `-m ""` clears it. |
-| `unlink <K> <A> <B>` | Remove a link using the same endpoint forms. |
 | `prune <K>` | Drop links whose endpoints have left their coverings. |
 | `iter [<name> <verb> ...]` | Freeze a covering into an ordered, resumable worklist; `done`/`skip` accept repeatable message values for multiline task verdicts. Bare `iter` lists all. |
 | `html [-o <path>] [--covering <C>] [--connection <K>]` | Render a static HTML browser (one connection; auto-selected when only one exists). |
@@ -334,14 +332,12 @@ included path. Policy affects only future additions: narrowing it never
 removes or rewrites an existing segment, and `cover` warns about covered paths
 that current policy no longer admits.
 
-To remove an entire covering, use `covmap rm <C>`. The command first reads
-every local connection and refuses with exact `disconnect` commands when one
-uses the covering as source or same-repository target. Iterators are then
-scanned best-effort: matching or unreadable state warns but does not block,
-and retained worklists remain usable. Removal deletes only
-`.covmap/coverings/<C>`; shared objects and `.covmap/selections/<C>/` remain,
-and `HEAD` may name an unborn covering that `covmap cover` can recreate.
-Inbound connections stored elsewhere are not locally discoverable.
+`covmap rm covering <C>` refuses local connection dependencies with exact
+`rm connection` cleanup commands; malformed connection state also blocks
+because it may hide one. Iterators only warn and remain usable. Success
+deletes only `.covmap/coverings/<C>`; objects, selection policy, `HEAD`,
+iterators, other refs, and reports remain. There is no cascade or force mode,
+and inbound connections stored elsewhere cannot be discovered locally.
 
 Supported pattern syntax:
 
@@ -472,7 +468,7 @@ covmap/
 ```
 
 Goes through init → cover → split → merge → connect → link → multi-region and
-degree review → fsck → label → drift → prune → rename repair → disconnect on
+degree review → fsck → label → drift → prune → rename repair → typed removal on
 a small fixture in a temporary directory.
 
 ## For agents

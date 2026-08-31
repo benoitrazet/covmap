@@ -371,7 +371,7 @@ duplication audit within one tree).
 
 A stored connection has a lifecycle independent of either covering.
 \texttt{connect} creates a named connection ref containing an initially empty
-relation, and \texttt{disconnect} deletes that ref. Deleting a connection
+relation, and \texttt{rm connection} deletes that ref. Deleting a connection
 does not delete either covering, any segment object, or a derived report; it
 removes only the selected stored relation. This lifecycle operation is
 distinct from the relational operations below, which derive relations from
@@ -940,7 +940,7 @@ There is no segmentation rule. The interface gives the user one
       and shares nothing across coverings. When the name string changes,
       stored \texttt{@$\nu$} endpoints are not mutated implicitly: the
       command lists discoverable affected connections and, when safe,
-      presents an explicit \texttt{link}-then-\texttt{unlink} repair.
+      presents an explicit replacement-first link repair.
       Inbound connections stored in another repository are not discoverable
       from $C$'s repository.
 \end{itemize}
@@ -1011,28 +1011,29 @@ read-only unless hydration is requested explicitly.
 \item \texttt{covmap diff $C_1$ $C_2$}\\
       Segments only in $C_1$, only in $C_2$, and shared.
 \item \texttt{covmap peer bind $p$ <path>}\\
-      \texttt{covmap peer ls | rename <old> <new> | unbind $p$}\\
+      \texttt{covmap peer ls | rename <old> <new>}\\
       Manage the checkout-local partial binding $\pi_A$. Renaming a peer
       rewrites every local connection ref that names it through a
       crash-resumable journal. The reserved alias \texttt{.} is implicit and
-      cannot be bound or unbound.
+      cannot be bound or removed.
 \item \texttt{covmap connect $C_A$ [$p$:]$C_B$ [$K$]}\\
       Create an empty connection between two coverings. Omitting $p$ selects
       the reserved self peer \texttt{.}, including $C_A$ itself. An external
       $p$ must be locally bound and its target covering must exist before the
       connection is created.
-\item \texttt{covmap disconnect $K$}\\
-      Delete the stored connection ref $K$ without deleting either covering,
-      any segment object, or a derived report.
 \item \texttt{covmap link $K$ $A$ $B$ [-m $\nu$]\ldots}\\
-      \texttt{covmap unlink $K$ $A$ $B$}\\
-      Add or remove a single link, optionally annotated with note $\nu$;
+      Add a single link, optionally annotated with note $\nu$;
       the note is introduced by repeatable \texttt{-m} (or
       \texttt{--message}) values.
       For an existing pair, omitting it preserves the note and an explicitly
       empty value clears the note.
       Each endpoint operand $A$ or $B$ may be a segment name, hash prefix,
       or position resolved against that side's covering.
+\item \texttt{covmap rm covering $C$ | connection $K$ | link $K$ $A$ $B$
+      | iterator $I$ | peer $p$}\\
+      Delete exactly one explicitly typed entity. Covering, connection, link,
+      iterator, and peer-binding removal retain their independent validation,
+      dependency, and retained-state semantics; no removal cascades.
 \item \texttt{covmap prune $K$}\\
       Drop every link of $K$ whose endpoint is no longer in its
       covering.
@@ -1101,8 +1102,6 @@ prefix. Bare \texttt{covmap iter} lists all iterators.
 \item \texttt{covmap iter $I$ finished}\\
       Exit $0$ iff $\mathrm{st}^{-1}(\textsc{pending}) = \varnothing$
       (Proposition~\ref{prop:enumeration}).
-\item \texttt{covmap iter $I$ rm}\\
-      Delete the iterator; never touches the covering.
 \end{itemize}
 
 \subsection{Message input}

@@ -35,69 +35,32 @@ pub fn dispatch(args: Vec<String>) -> io::Result<u8> {
         return Ok(0);
     }
 
-    // If the user typed `covmap <cmd> -h|--help`, print the usage line
-    // for that command and exit 0 without invoking it.
-    if rest.iter().any(|a| a == "-h" || a == "--help") {
-        if let Some(line) = command_help_line(cmd) {
-            println!("{line}");
+    if let Some(command) = command(cmd) {
+        if rest.iter().any(|arg| arg == "-h" || arg == "--help") {
+            print_command_help(command);
             return Ok(0);
         }
+        return (command.run)(&rest);
     }
 
     match cmd {
-        "init" => cmd_init(&rest),
-        "cover" => cmd_cover(&rest),
-        "rm" => cmd_rm(&rest),
-        "hydrate" => cmd_hydrate(&rest),
-        "status" => inspect::cmd_status(&rest),
-        "show" => inspect::cmd_show(&rest),
-        "ls" => inspect::cmd_ls(&rest),
-        "grep" => inspect::cmd_grep(&rest),
-        "diff" => inspect::cmd_diff(&rest),
-        "label" => cmd_label(&rest),
-        "name" => cmd_name(&rest),
-        "annotate" => cmd_annotate(&rest),
-        "split" => cmd_split(&rest),
-        "merge" => cmd_merge(&rest),
-        "recut" => cmd_recut(&rest),
-        "link" => cmd_link(&rest),
-        "unlink" => cmd_unlink(&rest),
-        "connect" => cmd_connect(&rest),
-        "peer" => cmd_peer(&rest),
-        "disconnect" => cmd_disconnect(&rest),
-        "prune" => cmd_prune(&rest),
-        "iter" => cmd_iter(&rest),
-        "html" => cmd_html(&rest),
-        "migrate" => crate::migrate::run(&rest),
-        // plumbing
-        "hash-segment" => cmd_hash_segment(&rest),
-        "cat-segment" => cmd_cat_segment(&rest),
-        "ls-segments" => cmd_ls_segments(&rest),
-        "ls-links" => cmd_ls_links(&rest),
-        "rev-parse" => cmd_rev_parse(&rest),
-        "fsck" => cmd_fsck(&rest),
-        "help" | "-h" | "--help" => {
-            // `covmap help <cmd>` prints that command's focused synopsis
-            // (like `covmap <cmd> --help`); bare `covmap help` prints the
-            // full usage page.
-            match rest.first() {
-                Some(sub) => match command_help_line(sub) {
-                    Some(line) => {
-                        println!("{line}");
-                        Ok(0)
-                    }
-                    None => {
-                        eprintln!("unknown command: {sub}");
-                        print_usage();
-                        Ok(2)
-                    }
-                },
-                None => {
-                    print_usage();
+        "help" | "-h" | "--help" => match rest.first() {
+            Some(name) => match command(name) {
+                Some(command) => {
+                    print_command_help(command);
                     Ok(0)
                 }
+                None => {
+                    eprintln!("unknown command: {name}");
+                    print_usage();
+                    Ok(2)
+                }
+            },
+            None => {
+                print_usage();
+                Ok(0)
             }
-        }
+        },
         _ => {
             eprintln!("unknown command: {cmd}");
             print_usage();
@@ -106,127 +69,97 @@ pub fn dispatch(args: Vec<String>) -> io::Result<u8> {
     }
 }
 
-/// Per-command synopsis printed by `covmap <cmd> --help`. Returns
-/// `None` for unknown commands (so dispatch can fall through).
-fn command_help_line(cmd: &str) -> Option<&'static str> {
-    Some(match cmd {
-        "init" => "covmap init                                  create .covmap/ in the cwd",
-        "cover" => "covmap cover [<covering>]                    add one whole-file `unknown` segment per missing file",
-        "rm" => "covmap rm <covering>                            delete one covering ref after connection checks",
-        "hydrate" => {
-            "covmap hydrate [<covering>]                  reconstruct missing live objects from matching source"
+type CommandHandler = fn(&[String]) -> io::Result<u8>;
+
+/// One authoritative top-level command registry drives both dispatch and help.
+struct CommandSpec {
+    name: &'static str,
+    usage: &'static str,
+    summary: &'static str,
+    detail: &'static str,
+    run: CommandHandler,
+    plumbing: bool,
+}
+
+#[rustfmt::skip]
+const COMMANDS: &[CommandSpec] = &[
+    CommandSpec { name: "init", usage: "", summary: "create .covmap/ in the cwd", detail: "", run: cmd_init, plumbing: false },
+    CommandSpec { name: "cover", usage: "[<covering>]", summary: "add selected missing files", detail: "", run: cmd_cover, plumbing: false },
+    CommandSpec { name: "rm", usage: "covering <C> | connection <K> | link <K> <A> <B> | iterator <I> | peer <alias>", summary: "delete exactly one identified entity", detail: "", run: cmd_rm, plumbing: false },
+    CommandSpec { name: "hydrate", usage: "[<covering>]", summary: "reconstruct missing live objects", detail: "", run: cmd_hydrate, plumbing: false },
+    CommandSpec { name: "status", usage: "[<covering>]", summary: "report cardinality, lines, drift, and broken links", detail: "", run: inspect::cmd_status, plumbing: false },
+    CommandSpec { name: "show", usage: "<addr> [--content|--content-plain|--no-content] [--all]", summary: "inspect a segment, covering, region, link, or connection", detail: "  focused segments, file/range regions, and links include numbered content by default\n  --no-content selects compact metadata/relationships; --all is connection-summary only", run: inspect::cmd_show, plumbing: false },
+    CommandSpec { name: "ls", usage: "[-l] [<covering>] [<region> ...] [--label <l>] [--linked|--unlinked]", summary: "list segments, optionally narrowed to regions", detail: "", run: inspect::cmd_ls, plumbing: false },
+    CommandSpec { name: "grep", usage: "[-l] [-c <C>] <pattern>", summary: "list segments whose label or content matches", detail: "", run: inspect::cmd_grep, plumbing: false },
+    CommandSpec { name: "diff", usage: "<C1> <C2>", summary: "list added, removed, and shared segments", detail: "", run: inspect::cmd_diff, plumbing: false },
+    CommandSpec { name: "label", usage: "<C>:<addr> <label>", summary: "relabel the addressed segment", detail: "", run: cmd_label, plumbing: false },
+    CommandSpec { name: "name", usage: "<C>:<h|@name> <name|->", summary: "set, rename, or clear (-) a segment name", detail: "", run: cmd_name, plumbing: false },
+    CommandSpec { name: "annotate", usage: "<C>:<addr> [-m <msg>]... | -", summary: "set, replace, clear (-), or print a segment message", detail: "", run: cmd_annotate, plumbing: false },
+    CommandSpec { name: "split", usage: "<C>:<segment|file> <cut> [<cut> ...]", summary: "atomically insert line[:column] cuts; apply metadata separately", detail: "", run: cmd_split, plumbing: false },
+    CommandSpec { name: "merge", usage: "<C>:<addr1> <C>:<addr2> [<label>]", summary: "merge two adjacent segments", detail: "", run: cmd_merge, plumbing: false },
+    CommandSpec { name: "recut", usage: "<C>:<addr> | recut --remap [<C>[:<addr>]] [--threshold <f>]", summary: "refresh one segment or diff-remap a covering onto edited files", detail: "", run: cmd_recut, plumbing: false },
+    CommandSpec { name: "link", usage: "<K> <A> <B> [-m <msg>]...", summary: "add a link to a connection", detail: "  <A> and <B>: @name, hash prefix, or file:line[:col] in that side's covering\n  repeated messages form blank-line-separated paragraphs\n  on re-link, -m '' clears the note and no message flag preserves it", run: cmd_link, plumbing: false },
+    CommandSpec { name: "connect", usage: "<C_A> [<peer>:]<C_B> [<K>]", summary: "create an empty connection", detail: "  omit <peer>: for a same-repository target", run: cmd_connect, plumbing: false },
+    CommandSpec { name: "peer", usage: "bind <alias> <path> | ls | rename <old> <new>", summary: "manage checkout-local peer bindings", detail: "", run: cmd_peer, plumbing: false },
+    CommandSpec { name: "prune", usage: "<K>", summary: "drop links whose endpoints are no longer in their coverings", detail: "", run: cmd_prune, plumbing: false },
+    CommandSpec { name: "iter", usage: "[<name> <verb> ...]", summary: "manage ordered, resumable covering worklists", detail: "  <name> new <C> [--order file|label] [--label <l>]\n  <name> next/current [--content|--content-plain|--no-content]\n  <name> done/skip [-m <msg>]...\n  <name> choose <addr> | rewind [<addr>]\n  <name> peek [--all] [--content|--content-plain|--no-content] | status | finished\n  bare iter lists all iterators; remove with: covmap rm iterator <I>", run: cmd_iter, plumbing: false },
+    CommandSpec { name: "html", usage: "[-o <path>] [--covering <C>] [--connection <K>]", summary: "render a static HTML browser", detail: "  one connection is auto-selected if only one exists", run: cmd_html, plumbing: false },
+    CommandSpec { name: "migrate", usage: "[--recover-covering <legacy>]...", summary: "upgrade .covmap/ format 1/2/3/4 to 5", detail: "", run: crate::migrate::run, plumbing: false },
+    CommandSpec { name: "hash-segment", usage: "<file> <a[:col]> <b[:col]> [-w]", summary: "", detail: "", run: cmd_hash_segment, plumbing: true },
+    CommandSpec { name: "cat-segment", usage: "<hash>", summary: "", detail: "", run: cmd_cat_segment, plumbing: true },
+    CommandSpec { name: "ls-segments", usage: "<covering>", summary: "", detail: "", run: cmd_ls_segments, plumbing: true },
+    CommandSpec { name: "ls-links", usage: "<connection>", summary: "", detail: "", run: cmd_ls_links, plumbing: true },
+    CommandSpec { name: "rev-parse", usage: "<addr>", summary: "", detail: "", run: cmd_rev_parse, plumbing: true },
+    CommandSpec { name: "fsck", usage: "[--broken-links] [--offline [--hydrate]]", summary: "", detail: "", run: cmd_fsck, plumbing: true },
+];
+
+impl CommandSpec {
+    fn invocation(&self) -> String {
+        match self.usage {
+            "" => self.name.to_string(),
+            usage => format!("{} {usage}", self.name),
         }
-        "status" => "covmap status [<covering>]                   cardinality, lines, drift, broken links",
-        "show" => {
-            "covmap show <addr> [--content|--content-plain|--no-content] [--all]\n  inspect a segment, covering, region, link, or connection\n  focused segments, file/range regions, and links include numbered content by default\n  --no-content selects compact metadata/relationships; --all is connection-summary only"
+    }
+}
+
+fn command(name: &str) -> Option<&'static CommandSpec> {
+    COMMANDS.iter().find(|command| command.name == name)
+}
+
+fn print_command_help(command: &CommandSpec) {
+    println!("covmap {}", command.invocation());
+    if !command.summary.is_empty() {
+        println!("  {}", command.summary);
+    }
+    if !command.detail.is_empty() {
+        println!("{}", command.detail);
+    }
+}
+
+fn print_commands(plumbing: bool) {
+    for command in COMMANDS
+        .iter()
+        .filter(|command| command.plumbing == plumbing)
+    {
+        let invocation = command.invocation();
+        if command.summary.is_empty() {
+            eprintln!("  {invocation}");
+        } else if invocation.len() < 40 {
+            eprintln!("  {invocation:<40} {}", command.summary);
+        } else {
+            eprintln!("  {invocation}\n      {}", command.summary);
         }
-        "ls" => {
-            "covmap ls [-l] [<covering>] [<region> ...] [--label <l>] [--linked|--unlinked]   list segments, optionally narrowed to regions"
-        }
-        "grep" => "covmap grep [-l] [-c <C>] <pattern>          segments whose label or content matches",
-        "diff" => "covmap diff <C1> <C2>                        added / removed / shared",
-        "label" => "covmap label <C>:<addr> <label>              relabel the addressed segment",
-        "name" => "covmap name <C>:<h|@name> <name|->         set, rename, or clear (-) a segment's name",
-        "annotate" => "covmap annotate <C>:<addr> [-m <msg>]... | -   set, replace, clear (-), or print a segment's message",
-        "split" => {
-            "covmap split <C>:<segment|file> <cut> [<cut> ...]   atomically insert line[:column] cuts; apply metadata separately"
-        }
-        "merge" => "covmap merge <C>:<addr1> <C>:<addr2> [<label>] merge two adjacent segments",
-        "recut" => "covmap recut <C>:<addr> | recut --remap [<C>[:<addr>]]   refresh a segment, or diff-remap a covering's segments onto the edited file",
-        "link" => {
-            "covmap link <K> <A> <B> [-m <msg>]...       add a link to connection K\n  <A> and <B>: @name, hash prefix, or file:line[:col] in that side's covering\n  repeated messages form blank-line-separated paragraphs\n  on re-link, -m '' clears the note and no message flag preserves it"
-        }
-        "unlink" => {
-            "covmap unlink <K> <A> <B>                   remove a link\n  <A> and <B>: @name, hash prefix, or file:line[:col] in that side's covering"
-        }
-        "connect" => {
-            "covmap connect <C_A> [<peer>:]<C_B> [<K>]   create an empty connection; omit <peer>: for a same-repository target"
-        }
-        "peer" => {
-            "covmap peer bind <alias> <path> | ls | rename <old> <new> | unbind <alias>"
-        }
-        "disconnect" => {
-            "covmap disconnect <K>                       delete only the named connection ref"
-        }
-        "prune" => "covmap prune <K>                             drop links whose endpoints are no longer in their coverings",
-        "iter" => {
-            "covmap iter [<name> <verb> ...]              freeze a covering into an ordered worklist\n  next/current [--content|--content-plain|--no-content]\n                           print numbered frozen content by default\n  done/skip [-m <msg>]...  resolve current task; repeated messages form paragraphs; no flag clears its prior note\n  peek [--all] [--content|--content-plain|--no-content]\n                           list tasks compactly unless content is requested"
-        }
-        "html" => "covmap html [-o <path>] [--covering <C>] [--connection <K>]   render a static HTML browser (one connection; auto-selected if only one exists)",
-        "migrate" => {
-            "covmap migrate [--recover-covering <legacy>]...  upgrade .covmap/ format (1/2/3/4 -> 5)"
-        }
-        "hash-segment" => "covmap hash-segment <file> <a[:col]> <b[:col]> [-w]",
-        "cat-segment" => "covmap cat-segment <hash>",
-        "ls-segments" => "covmap ls-segments <covering>",
-        "ls-links" => "covmap ls-links <connection>",
-        "rev-parse" => "covmap rev-parse <addr>",
-        "fsck" => "covmap fsck [--broken-links] [--offline [--hydrate]]",
-        _ => return None,
-    })
+    }
 }
 
 fn print_usage() {
     eprintln!(
-        "covmap {} — coverings and connections between repositories
-
-Run `covmap <command> --help` for the synopsis of a single command.
-Run `covmap --version` to print the version.
-
-PORCELAIN
-  init                                create .covmap/ in the cwd
-  cover [<covering>]                  add selected missing files; report policy diagnostics
-  rm <covering>                       delete one covering ref after connection checks
-  hydrate [<covering>]                reconstruct missing live objects from matching source
-  status [<covering>]                 cardinality, lines, drift, broken links
-  show <addr> [--content|--content-plain|--no-content] [--all]
-                                      inspect a segment, covering, region, link, or connection
-                                      focused and file/range views include numbered content
-                                      --no-content is compact; --content-plain is raw bytes
-  ls [-l] [<covering>] [<region> ...] list segments, optionally narrowed to regions
-  grep [-l] [-c <C>] <pattern>        segments whose label or content matches
-  diff <C1> <C2>                      added / removed / shared
-  label <C>:<addr> <label>            relabel the addressed segment
-  name <C>:<h|@name> <name|->         set, rename, or clear (-) a segment's name
-  annotate <C>:<addr> [-m <msg>]...   set/replace/clear (-)/print a segment's free-form message
-  split <C>:<segment|file> <cut> [<cut> ...]   atomically insert line[:column] cuts; apply metadata separately
-  merge <C>:<addr1> <C>:<addr2> [<label>]   merge two adjacent segments
-  recut <C>:<addr>                    refresh a segment's hash from current disk bytes
-  recut --remap [<C>[:<addr>]] [--threshold <f>]   diff-remap; for unresolved segments, print fingerprint relocation proposals (propose-only)
-  link <K> <A> <B> [-m <msg>]...      add a link; repeated messages form paragraphs
-  unlink <K> <A> <B>                  remove a link by @name, hash prefix, or position
-  connect <C_A> [<peer>:]<C_B> [<K>]  create empty connection; omit <peer>: for same-repo
-  peer bind <alias> <path> | ls | rename <old> <new> | unbind <alias>
-                                      manage checkout-local peer bindings
-  disconnect <K>                      delete only the named connection ref
-  prune <K>                           drop links whose endpoints are no longer in their coverings
-  iter [<name> <verb> ...]            freeze a covering into an ordered, resumable worklist
-  html [-o <path>] [--covering <C>] [--connection <K>]   render a static HTML browser
-  migrate [--recover-covering <legacy>]...
-                                     upgrade .covmap/ format (1/2/3/4 -> 5)
-
-ITERATORS (covmap iter <name> <verb>)
-  <name> new <C> [--order file|label] [--label <l>]   freeze covering C into a worklist
-  <name> next [--content|--content-plain|--no-content]
-  <name> current [--content|--content-plain|--no-content]
-                                                      advance/reprint with numbered frozen content by default
-  <name> done [-m <msg>]... | skip [-m <msg>]...      resolve current task (does not advance)
-  <name> choose <addr> | rewind [<addr>]              jump the cursor / reset a task to pending
-  <name> peek [--all] [--content|--content-plain|--no-content] | status | finished
-                                                      look ahead / summarize / test exhaustion
-  <name> rm                                           delete the iterator (never touches the covering)
-  (bare `covmap iter` lists all iterators)
-
-PLUMBING
-  hash-segment <file> <a[:col]> <b[:col]> [-w]
-  cat-segment <hash>
-  ls-segments <covering>
-  ls-links <connection>
-  rev-parse <addr>
-  fsck [--broken-links] [--offline [--hydrate]]
-",
+        "covmap {} — coverings and connections between repositories\n\nPORCELAIN",
         env!("CARGO_PKG_VERSION")
     );
+    print_commands(false);
+    eprintln!("\nRun `covmap <command> --help` for one synopsis.\n\nPLUMBING");
+    print_commands(true);
 }
 
 // ---- helpers --------------------------------------------------------------
@@ -479,7 +412,7 @@ fn connection_inventory_error(
              removal is blocked for every covering because unreadable connection state may hide \
              a dependency\n\
              restore a valid tracked copy, or inspect and back up the corrupt state before \
-             repairing or explicitly removing it; `covmap disconnect` also refuses malformed refs"
+             repairing or explicitly removing it; `covmap rm connection` also refuses malformed refs"
         ),
     )
 }
@@ -571,7 +504,7 @@ fn discover_covering_iterator_warnings(repo: &Repo, name: &str) -> Vec<String> {
     for iterator_name in iterator_names {
         match Iter::read(repo, &iterator_name) {
             Ok(iterator) if iterator.covering == name => {
-                let cleanup = format!("covmap iter {} rm", posix_shell_quote(&iterator.name));
+                let cleanup = format!("covmap rm iterator {}", posix_shell_quote(&iterator.name));
                 warnings.push(format!(
                     "iterator '{}' originated from covering '{name}' and remains usable after removal; optional cleanup: {cleanup}",
                     iterator.name
@@ -596,7 +529,10 @@ fn covering_dependency_error(
         "cannot remove covering '{name}'; dependent local connections exist:"
     )];
     for connection in dependencies {
-        let cleanup = format!("covmap disconnect {}", posix_shell_quote(&connection.name));
+        let cleanup = format!(
+            "covmap rm connection {}",
+            posix_shell_quote(&connection.name)
+        );
         lines.push(format!(
             "  connection '{}' ({}) — run {}",
             connection.name,
@@ -604,7 +540,7 @@ fn covering_dependency_error(
             cleanup
         ));
     }
-    lines.push("disconnect the listed connections, then retry".to_string());
+    lines.push("remove the listed connections, then retry".to_string());
     io::Error::new(io::ErrorKind::InvalidInput, lines.join("\n"))
 }
 
@@ -647,12 +583,39 @@ fn remove_covering(repo: &Repo, requested_name: &str) -> io::Result<CoveringRemo
     })
 }
 
-fn cmd_rm(args: &[String]) -> io::Result<u8> {
-    if args.len() != 1 {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "rm <covering>"));
+const RM_KINDS: &str = "covering, connection, link, iterator, peer";
+
+fn invalid(message: impl Into<String>) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidInput, message.into())
+}
+
+fn one_arg<'a>(args: &'a [String], usage: &str) -> io::Result<&'a str> {
+    match args {
+        [value] => Ok(value),
+        _ => Err(invalid(usage)),
     }
+}
+
+fn cmd_rm(args: &[String]) -> io::Result<u8> {
+    let (kind, identity) = args
+        .split_first()
+        .ok_or_else(|| invalid(format!("rm requires a kind; valid kinds: {RM_KINDS}")))?;
+    match kind.as_str() {
+        "covering" => rm_covering(identity),
+        "connection" => rm_connection(identity),
+        "link" => rm_link(identity),
+        "iterator" => rm_iterator(identity),
+        "peer" => rm_peer(identity),
+        _ => Err(invalid(format!(
+            "rm: unknown kind '{kind}'; valid kinds: {RM_KINDS}"
+        ))),
+    }
+}
+
+fn rm_covering(args: &[String]) -> io::Result<u8> {
+    let name = one_arg(args, "rm covering <C>")?;
     let repo = current_repo()?;
-    let removed = remove_covering(&repo, &args[0])?;
+    let removed = remove_covering(&repo, name)?;
     println!(
         "removed covering '{}'; it had {} segment(s)",
         removed.covering.name,
@@ -990,9 +953,9 @@ fn link_command(connection: &str, a: &str, b: &str, note: &str) -> String {
     command
 }
 
-fn unlink_command(connection: &str, a: &str, b: &str) -> String {
+fn rm_link_command(connection: &str, a: &str, b: &str) -> String {
     format!(
-        "covmap unlink {} {} {}",
+        "covmap rm link {} {} {}",
         posix_shell_quote(connection),
         posix_shell_quote(a),
         posix_shell_quote(b)
@@ -1007,7 +970,7 @@ fn render_name_impacts(impacts: &[NameImpact], old_name: &str) -> String {
     }
     let mut lines = Vec::new();
     let mut link_commands = Vec::new();
-    let mut unlink_commands = Vec::new();
+    let mut rm_commands = Vec::new();
     let mut reported_ready = Vec::new();
 
     for impact in impacts {
@@ -1026,7 +989,7 @@ fn render_name_impacts(impacts: &[NameImpact], old_name: &str) -> String {
             NameRepair::Ready { a, b } => {
                 reported_ready.push(ready_key);
                 link_commands.push(link_command(&impact.connection, a, b, &impact.note));
-                unlink_commands.push(unlink_command(
+                rm_commands.push(rm_link_command(
                     &impact.connection,
                     &impact.old_a,
                     &impact.old_b,
@@ -1046,7 +1009,7 @@ fn render_name_impacts(impacts: &[NameImpact], old_name: &str) -> String {
             NameRepair::NoReplacement => {
                 lines.push(format!(
                     "  remove the stale link with: {}",
-                    unlink_command(&impact.connection, &impact.old_a, &impact.old_b)
+                    rm_link_command(&impact.connection, &impact.old_a, &impact.old_b)
                 ));
             }
         }
@@ -1055,7 +1018,7 @@ fn render_name_impacts(impacts: &[NameImpact], old_name: &str) -> String {
     if !link_commands.is_empty() {
         lines.push("--- covmap repair begin ---".to_string());
         lines.extend(link_commands);
-        lines.extend(unlink_commands);
+        lines.extend(rm_commands);
         lines.push("--- covmap repair end ---".to_string());
     }
     lines.push(
@@ -1588,7 +1551,7 @@ fn cmd_recut_remap(addr: Option<&str>, threshold: f64) -> io::Result<u8> {
                     } else {
                         for c in shown {
                             eprintln!(
-                                "  {who}: {}:{}..{}  ({:.0}% match)  — covmap unlink/link to relocate",
+                                "  {who}: {}:{}..{}  ({:.0}% match)  — add the replacement link, then remove the stale link",
                                 file,
                                 c.a,
                                 c.b,
@@ -1646,7 +1609,7 @@ fn cmd_merge(args: &[String]) -> io::Result<u8> {
     Ok(0)
 }
 
-// ---- link / unlink --------------------------------------------------------
+// ---- link -----------------------------------------------------------------
 
 /// A link endpoint is resolved against the connection's own source/target
 /// covering, so a `<C>:` covering prefix is redundant there. For consistency
@@ -1719,12 +1682,16 @@ fn cmd_link(args: &[String]) -> io::Result<u8> {
     Ok(0)
 }
 
-fn cmd_unlink(args: &[String]) -> io::Result<u8> {
-    if args.len() < 3 {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "unlink <connection> <A> <B>",
-        ));
+fn rm_link(args: &[String]) -> io::Result<u8> {
+    if args.len() != 3 {
+        let mut message = "rm link <K> <A> <B>".to_string();
+        if let [connection] = args {
+            message.push_str(&format!(
+                "\nto remove the whole connection, run: covmap rm connection {}",
+                posix_shell_quote(connection)
+            ));
+        }
+        return Err(invalid(message));
     }
     let (kname, ha_in, hb_in) = (&args[0], &args[1], &args[2]);
     let repo = current_repo()?;
@@ -1741,11 +1708,11 @@ fn cmd_unlink(args: &[String]) -> io::Result<u8> {
         return Ok(1);
     }
     k.write(&repo)?;
-    println!("unlinked {} -> {}", ha, hb);
+    println!("removed link '{ha}' -> '{hb}' from connection '{}'", k.name);
     Ok(0)
 }
 
-/// Resolve an `unlink` endpoint argument to the exact string stored in
+/// Resolve an `rm link` endpoint argument to the exact string stored in
 /// a link. Tries, in order: (1) `@name` literal already present in a
 /// link; (2) resolving the arg against the relevant covering to a segment
 /// endpoint; (3) prefix-matching the raw link endpoints (legacy hashes,
@@ -1884,25 +1851,22 @@ fn cmd_peer(args: &[String]) -> io::Result<u8> {
             );
             Ok(0)
         }
-        "unbind" => {
-            if args.len() != 2 {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "peer unbind <alias>",
-                ));
-            }
-            if peer::unbind(&repo, &args[1])? {
-                println!("unbound peer '{}'", args[1]);
-                Ok(0)
-            } else {
-                eprintln!("(peer '{}' was not bound)", args[1]);
-                Ok(1)
-            }
-        }
         other => Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            format!("peer: unknown verb '{other}' (expected bind, ls, rename, or unbind)"),
+            format!("peer: unknown verb '{other}' (expected bind, ls, or rename)"),
         )),
+    }
+}
+
+fn rm_peer(args: &[String]) -> io::Result<u8> {
+    let alias = one_arg(args, "rm peer <alias>")?;
+    let repo = current_repo()?;
+    if peer::unbind(&repo, alias)? {
+        println!("removed peer binding '{alias}'");
+        Ok(0)
+    } else {
+        eprintln!("(peer '{alias}' was not bound)");
+        Ok(1)
     }
 }
 
@@ -1960,19 +1924,12 @@ fn cmd_connect(args: &[String]) -> io::Result<u8> {
     Ok(0)
 }
 
-// ---- disconnect -----------------------------------------------------------
-
-fn cmd_disconnect(args: &[String]) -> io::Result<u8> {
-    if args.len() != 1 {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "disconnect <connection>",
-        ));
-    }
+fn rm_connection(args: &[String]) -> io::Result<u8> {
+    let name = one_arg(args, "rm connection <K>")?;
     let repo = current_repo()?;
-    let k = Connection::remove(&repo, &args[0])?;
+    let k = Connection::remove(&repo, name)?;
     println!(
-        "disconnected '{}': removed {} link(s) from {}",
+        "removed connection '{}': {} link(s) from {}",
         k.name,
         k.links.len(),
         connection_route(&repo, &k)
@@ -2064,7 +2021,7 @@ fn cmd_iter(args: &[String]) -> io::Result<u8> {
         None => {
             eprintln!(
                 "covmap iter {name} <verb> — no verb given. Verbs: new, next, current, \
-                 done, skip, choose, rewind, peek, status, finished, rm\n  \
+                 done, skip, choose, rewind, peek, status, finished\n  \
                  peek          list pending tasks\n  \
                  peek --all    list the complete frozen worklist with state and notes"
             );
@@ -2084,11 +2041,10 @@ fn cmd_iter(args: &[String]) -> io::Result<u8> {
         "peek" => cmd_iter_peek(name, rest),
         "status" => no_args(verb, rest).and_then(|_| cmd_iter_status(name)),
         "finished" => no_args(verb, rest).and_then(|_| cmd_iter_finished(name)),
-        "rm" => no_args(verb, rest).and_then(|_| cmd_iter_rm(name)),
         other => {
             eprintln!(
                 "covmap iter {name}: unknown verb '{other}'. Verbs: new, next, current, \
-                 done, skip, choose, rewind, peek, status, finished, rm"
+                 done, skip, choose, rewind, peek, status, finished"
             );
             Ok(2)
         }
@@ -2466,7 +2422,8 @@ fn cmd_iter_finished(name: &str) -> io::Result<u8> {
     Ok(if it.is_finished() { 0 } else { 1 })
 }
 
-fn cmd_iter_rm(name: &str) -> io::Result<u8> {
+fn rm_iterator(args: &[String]) -> io::Result<u8> {
+    let name = one_arg(args, "rm iterator <I>")?;
     let repo = current_repo()?;
     let path = repo.iterators_dir().join(name);
     if !path.is_file() {
@@ -3217,7 +3174,7 @@ mod tests {
     }
 
     #[test]
-    fn link_messages_require_a_flag_and_repairs_emit_it() {
+    fn link_messages_repairs_and_removal_diagnostics_are_canonical() {
         let short = ["map", "@source", "@target", "-m", "why"]
             .map(String::from)
             .to_vec();
@@ -3249,6 +3206,18 @@ mod tests {
             link_command("map", "@source", "@target", ""),
             "covmap link 'map' '@source' '@target'"
         );
+        assert_eq!(
+            rm_link_command("map", "@source", "@target"),
+            "covmap rm link 'map' '@source' '@target'"
+        );
+        let short_link = cmd_rm(&["link".into(), "map".into()])
+            .unwrap_err()
+            .to_string();
+        assert!(short_link.contains("rm link <K> <A> <B>"));
+        assert!(short_link.contains("covmap rm connection 'map'"));
+        let unknown = cmd_rm(&["draft".into()]).unwrap_err().to_string();
+        assert!(unknown.contains("unknown kind 'draft'"));
+        assert!(unknown.contains(RM_KINDS));
     }
 
     #[test]
@@ -3470,7 +3439,7 @@ mod tests {
         assert!(removed.iterator_warnings[0]
             .contains("iterator 'review pass' originated from covering 'draft'"));
         assert!(removed.iterator_warnings[0].contains("remains usable after removal"));
-        assert!(removed.iterator_warnings[0].contains("covmap iter 'review pass' rm"));
+        assert!(removed.iterator_warnings[0].contains("covmap rm iterator 'review pass'"));
         assert_eq!(Iter::read(&repo, "review pass").unwrap().covering, "draft");
         fs::remove_dir_all(repo.root).unwrap();
     }
@@ -3541,7 +3510,7 @@ mod tests {
         assert!(malformed.exists());
         assert!(message.contains(&malformed.display().to_string()));
         assert!(message.contains("blocked for every covering"));
-        assert!(message.contains("`covmap disconnect` also refuses malformed refs"));
+        assert!(message.contains("`covmap rm connection` also refuses malformed refs"));
         fs::remove_dir_all(repo.root).unwrap();
     }
 
@@ -3741,7 +3710,7 @@ mod tests {
             .all(|line| line.starts_with("covmap link ")));
         assert!(commands[2..]
             .iter()
-            .all(|line| line.starts_with("covmap unlink ")));
+            .all(|line| line.starts_with("covmap rm link ")));
 
         let shell = format!("covmap() {{ :; }}\n{script}");
         let status = Command::new("sh")

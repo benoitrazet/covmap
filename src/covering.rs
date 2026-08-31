@@ -1327,7 +1327,7 @@ fn pos_in_segment(p: Pos, e: &CoveringEntry) -> bool {
 /// (the segment becomes anonymous). Names are unique within the covering.
 /// Renaming is a first-class operation: it does not touch content or
 /// hash. When the name string changes, connections that store the old
-/// `@name` endpoint require an explicit `link`/`unlink` repair.
+/// `@name` endpoint require an explicit replacement-first link repair.
 pub fn set_name(c: &mut Covering, idx: usize, new_name: Option<&str>) -> io::Result<()> {
     if let Some(n) = new_name {
         if !valid_name(n) {

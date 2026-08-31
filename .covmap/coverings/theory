@@ -7,7 +7,7 @@ c15416de6d7e8b65	theory/main.tex	142	163	mapped	covering_partition
 f1aa29d3d06aa67e	theory/main.tex	234	261	mapped	partition_refinement
 d0c6624f07713c5c	theory/main.tex	262	299	mapped	sharing
 c52369b1a3858b78	theory/main.tex	300	343	mapped	named_identity
-3aa1109bb6afb4a6	theory/main.tex	344	379	mapped	connection_relation
+e97b10ca3c8b5f2d	theory/main.tex	344	379	mapped	connection_relation
 b048ea2b5c2c678d	theory/main.tex	380	397	mapped	relation_image
 d3fa8bd8141af5da	theory/main.tex	398	409	mapped	coverage
 e25765ffe495baec	theory/main.tex	410	425	mapped	degree
@@ -20,8 +20,8 @@ f0b6a789cceb23d5	theory/main.tex	495	559	mapped	drift
 4f81d8ab69b1a5e9	theory/main.tex	735	784	mapped	state_on_disk
 7f7bad6277d484ed	theory/main.tex	785	837	mapped	project_artifacts
 0198bdb7ce2d95de	theory/main.tex	838	862	mapped	addressing
-9f5eebaa9e073f00	theory/main.tex	863	953	mapped	refinement
-a24950d04a4a5588	theory/main.tex	954	1056	mapped	inspection
-e1163eaceac49ad7	theory/main.tex	1057	1119	mapped	iterator_interface
-88c14b880c13265d	theory/main.tex	1120	1139	mapped	plumbing
-5ec8e066d4891f95	theory/main.tex	1140	1169	mapped	discipline
+eb80859b974fcd76	theory/main.tex	863	953	mapped	refinement
+cc9667736b6d5381	theory/main.tex	954	1057	mapped	inspection
+1b8e4fa03ca20f61	theory/main.tex	1058	1118	mapped	iterator_interface
+88c14b880c13265d	theory/main.tex	1119	1138	mapped	plumbing
+5ec8e066d4891f95	theory/main.tex	1139	1168	mapped	discipline
