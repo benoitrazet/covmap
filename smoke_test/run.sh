@@ -148,7 +148,7 @@ mv "$WORK/spec/.covmap/objects.available" "$WORK/spec/.covmap/objects"
 ( cd "$WORK/spec" && "$COVMAP_BIN" iter cache_probe new main )
 [[ $(find "$WORK/spec/.covmap/objects" -type f | wc -l | tr -d ' ') == "2" ]] \
   || { echo "  FAIL: iter new did not retain both missing task objects"; exit 1; }
-( cd "$WORK/spec" && "$COVMAP_BIN" rm iterator cache_probe | grep -qF "removed iterator 'cache_probe' (covering untouched)" )
+( cd "$WORK/spec" && "$COVMAP_BIN" rm iterator cache_probe | grep -qF "removed iterator 'cache_probe' (source untouched)" )
 rm -rf "$WORK/spec/.covmap/objects"/*
 ( cd "$WORK/spec" && "$COVMAP_BIN" fsck --offline --hydrate )
 [[ $(find "$WORK/spec/.covmap/objects" -type f | wc -l | tr -d ' ') == "2" ]] \
@@ -290,9 +290,32 @@ printf '%s\n' "$ITER_AUDIT" | grep -qF 'iterator verdict\n\nvalidation details' 
   || { echo "  FAIL: repeated iterator messages were not escaped on one line"; exit 1; }
 ( cd "$WORK/spec" && "$COVMAP_BIN" rm iterator message_probe >/dev/null )
 
+hr "connection iterator freezes two-sided links and rationale"
+( cd "$WORK/spec" \
+  && "$COVMAP_BIN" iter mapping_probe new connection widget_links --order source )
+grep -qF "# kind=connection" "$WORK/spec/.covmap/iterators/mapping_probe" \
+  || { echo "  FAIL: connection iterator ref omitted its kind"; exit 1; }
+[[ $(grep -c $'^link\t' "$WORK/spec/.covmap/iterators/mapping_probe") == "2" ]] \
+  || { echo "  FAIL: connection iterator did not freeze one task per link"; exit 1; }
+MAPPING_PEEK=$( cd "$WORK/spec" && "$COVMAP_BIN" iter mapping_probe peek --all )
+[[ $(printf '%s\n' "$MAPPING_PEEK" | wc -l | tr -d ' ') == "2" ]] \
+  && printf '%s\n' "$MAPPING_PEEK" | grep -qF "$INCREMENT_PLUMBING" \
+  || { echo "  FAIL: connection iterator audit omitted frozen rationale"; exit 1; }
+( cd "$WORK/spec" && "$COVMAP_BIN" iter mapping_probe choose "$INC" @impl-widget )
+MAPPING_CURRENT=$( cd "$WORK/spec" && "$COVMAP_BIN" iter mapping_probe current )
+[[ $(printf '%s\n' "$MAPPING_CURRENT" | grep -c -- '^--- content ') == "2" ]] \
+  && printf '%s\n' "$MAPPING_CURRENT" | grep -qF "rationale" \
+  && printf '%s\n' "$MAPPING_CURRENT" | grep -qF "$INCREMENT_NOTE_FIRST" \
+  || { echo "  FAIL: connection iterator current omitted endpoint content or rationale"; exit 1; }
+( cd "$WORK/spec" && "$COVMAP_BIN" iter mapping_probe done -m "mapping verified" >/dev/null )
+
 hr "unbound peer degrades inspection but blocks target mutation"
 ( cd "$WORK/spec" && "$COVMAP_BIN" connect main impl:main disposable_peer_ref )
 ( cd "$WORK/spec" && "$COVMAP_BIN" rm peer impl | grep -qF "removed peer binding 'impl'" )
+FROZEN_WITHOUT_PEER=$( cd "$WORK/spec" && "$COVMAP_BIN" iter mapping_probe current )
+[[ $(printf '%s\n' "$FROZEN_WITHOUT_PEER" | grep -c -- '^--- content ') == "2" ]] \
+  && printf '%s\n' "$FROZEN_WITHOUT_PEER" | grep -q -- '^--- content target ' \
+  || { echo "  FAIL: frozen connection iterator consulted the removed peer"; exit 1; }
 UNBOUND_STATUS=$( cd "$WORK/spec" && "$COVMAP_BIN" status )
 printf '%s\n' "$UNBOUND_STATUS" | grep -qF "unavailable: peer 'impl' is not bound"
 printf '%s\n' "$UNBOUND_STATUS" | grep -qF "0 source-broken, target unchecked"
@@ -323,6 +346,7 @@ if ( cd "$WORK/spec" && "$COVMAP_BIN" link widget_links "$INC" "$RS" >/dev/null 
   exit 1
 fi
 ( cd "$WORK/spec" && "$COVMAP_BIN" peer bind impl ../impl_rs )
+( cd "$WORK/spec" && "$COVMAP_BIN" rm iterator mapping_probe >/dev/null )
 
 hr "portable connection survives clones at different checkout paths"
 ( cd "$WORK/spec" && git add errors.md widget.md .covmap \
@@ -371,7 +395,7 @@ printf '%s\n' "$HTML_HELP" | grep -qF "render a static HTML browser" \
   && printf '%s\n' "$HTML_HELP" | grep -qF "auto-selected if only one exists" \
   || { echo "  FAIL: focused html help omitted selection behavior"; exit 1; }
 ITER_HELP=$( "$COVMAP_BIN" iter --help )
-for expected in "new <C>" "next/current" "done/skip" "choose <addr>" "rewind [<addr>]" "status | finished" "covmap rm iterator <I>"; do
+for expected in "new <C>" "new connection <K>" "next/current" "done/skip" "choose <addr>" "choose <source> <target>" "rewind [<addr>]" "status | finished" "covmap rm iterator <I>"; do
   printf '%s\n' "$ITER_HELP" | grep -qF "$expected" \
     || { echo "  FAIL: focused iterator help omitted '$expected'"; exit 1; }
 done

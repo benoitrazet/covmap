@@ -9,7 +9,9 @@ mod inspect;
 use crate::cache::{self, HydrateOutcome};
 use crate::connection::{Connection, Link};
 use crate::covering::{self, Covering, CoveringEntry};
-use crate::iterator::{self, Iter, Order, Task, TaskState};
+use crate::iterator::{
+    self, ConnectionOrder, Iter, IterSource, Order, Snapshot, Task, TaskBody, TaskState,
+};
 use crate::peer;
 use crate::repo::Repo;
 use crate::segment::{self, Segment, HASH_LEN};
@@ -102,7 +104,7 @@ const COMMANDS: &[CommandSpec] = &[
     CommandSpec { name: "connect", usage: "<C_A> [<peer>:]<C_B> [<K>]", summary: "create an empty connection", detail: "  omit <peer>: for a same-repository target", run: cmd_connect, plumbing: false },
     CommandSpec { name: "peer", usage: "bind <alias> <path> | ls | rename <old> <new>", summary: "manage checkout-local peer bindings", detail: "", run: cmd_peer, plumbing: false },
     CommandSpec { name: "prune", usage: "<K>", summary: "drop links whose endpoints are no longer in their coverings", detail: "", run: cmd_prune, plumbing: false },
-    CommandSpec { name: "iter", usage: "[<name> <verb> ...]", summary: "manage ordered, resumable covering worklists", detail: "  <name> new <C> [--order file|label] [--label <l>]\n  <name> next/current [--content|--content-plain|--no-content]\n  <name> done/skip [-m <msg>]...\n  <name> choose <addr> | rewind [<addr>]\n  <name> peek [--all] [--content|--content-plain|--no-content] | status | finished\n  bare iter lists all iterators; remove with: covmap rm iterator <I>", run: cmd_iter, plumbing: false },
+    CommandSpec { name: "iter", usage: "[<name> <verb> ...]", summary: "manage ordered, resumable worklists", detail: "  <name> new <C> [--order file|label] [--label <l>]\n  <name> new connection <K> [--order source|target]\n  <name> next/current [--content|--content-plain|--no-content]\n  <name> done/skip [-m <msg>]...\n  <name> choose <addr> | choose <source> <target>\n  <name> rewind [<addr>] | rewind [<source> <target>]\n  <name> peek [--all] [--content|--content-plain|--no-content] | status | finished\n  bare iter lists all iterators; remove with: covmap rm iterator <I>", run: cmd_iter, plumbing: false },
     CommandSpec { name: "html", usage: "[-o <path>] [--covering <C>] [--connection <K>]", summary: "render a static HTML browser", detail: "  one connection is auto-selected if only one exists", run: cmd_html, plumbing: false },
     CommandSpec { name: "migrate", usage: "[--recover-covering <legacy>]...", summary: "upgrade .covmap/ format 1/2/3/4 to 5", detail: "", run: crate::migrate::run, plumbing: false },
     CommandSpec { name: "hash-segment", usage: "<file> <a[:col]> <b[:col]> [-w]", summary: "", detail: "", run: cmd_hash_segment, plumbing: true },
@@ -503,11 +505,11 @@ fn discover_covering_iterator_warnings(repo: &Repo, name: &str) -> Vec<String> {
     let mut warnings = Vec::new();
     for iterator_name in iterator_names {
         match Iter::read(repo, &iterator_name) {
-            Ok(iterator) if iterator.covering == name => {
+            Ok(iterator) if iterator.source.references_local_covering(name) => {
                 let cleanup = format!("covmap rm iterator {}", posix_shell_quote(&iterator.name));
                 warnings.push(format!(
-                    "iterator '{}' originated from covering '{name}' and remains usable after removal; optional cleanup: {cleanup}",
-                    iterator.name
+                    "iterator '{}' references covering '{name}' and remains usable after removal; optional cleanup: {cleanup}",
+                    iterator.name,
                 ));
             }
             Ok(_) => {}
@@ -1992,25 +1994,22 @@ fn cmd_prune(args: &[String]) -> io::Result<u8> {
 /// verb (`covmap iter <name>` with no verb is an error that prints the
 /// available verbs).
 fn cmd_iter(args: &[String]) -> io::Result<u8> {
-    // Bare `covmap iter` → list every iterator.
     if args.is_empty() {
         let repo = current_repo()?;
         let names = Iter::list(&repo)?;
         if names.is_empty() {
-            println!("(no iterators yet — run `covmap iter <name> new <covering>`)");
+            println!("(no iterators yet — run `covmap iter <name> new <source>`)");
             return Ok(0);
         }
-        // Gather the rows first so we can align the name and covering
-        // columns to their widest entry (a plain `\t` leaves them ragged).
         let mut rows: Vec<(String, String, String)> = Vec::new();
         for n in &names {
             let it = Iter::read(&repo, n)?;
-            rows.push((n.clone(), it.covering.clone(), it.summary()));
+            rows.push((n.clone(), it.source.display(), it.summary()));
         }
         let name_w = rows.iter().map(|(n, _, _)| n.len()).max().unwrap_or(0);
-        let cov_w = rows.iter().map(|(_, c, _)| c.len()).max().unwrap_or(0);
-        for (n, cov, summary) in &rows {
-            println!("{n:<name_w$}  {cov:<cov_w$}  {summary}");
+        let source_w = rows.iter().map(|(_, s, _)| s.len()).max().unwrap_or(0);
+        for (n, source, summary) in &rows {
+            println!("{n:<name_w$}  {source:<source_w$}  {summary}");
         }
         return Ok(0);
     }
@@ -2023,7 +2022,7 @@ fn cmd_iter(args: &[String]) -> io::Result<u8> {
                 "covmap iter {name} <verb> — no verb given. Verbs: new, next, current, \
                  done, skip, choose, rewind, peek, status, finished\n  \
                  peek          list pending tasks\n  \
-                 peek --all    list the complete frozen worklist with state and notes"
+                 peek --all    list the complete frozen worklist with state, rationale, and notes"
             );
             return Ok(2);
         }
@@ -2051,43 +2050,153 @@ fn cmd_iter(args: &[String]) -> io::Result<u8> {
     }
 }
 
-/// Print the frozen content of a task using the same renderer as `show`.
+fn print_task(task: &Task, iter: &Iter) {
+    match &task.body {
+        TaskBody::Segment(_) => println!("{}", task.print_line()),
+        TaskBody::Link(link) => {
+            let IterSource::Connection {
+                source_covering,
+                target_peer,
+                target_covering,
+                ..
+            } = &iter.source
+            else {
+                unreachable!("link task in a covering iterator")
+            };
+            let target_route = if target_peer == peer::SELF {
+                target_covering.clone()
+            } else {
+                format!("{target_peer}:{target_covering}")
+            };
+            println!(
+                "link {} -> {}",
+                link.source.display_handle(),
+                link.target.display_handle()
+            );
+            println!(
+                "  source  {source_covering} : {}  {}",
+                link.source.label_display(),
+                link.source.loc()
+            );
+            println!(
+                "  target  {target_route} : {}  {}",
+                link.target.label_display(),
+                link.target.loc()
+            );
+            if link.rationale.is_empty() {
+                println!("  rationale  -");
+            } else {
+                println!("  rationale");
+                for line in link.rationale.split('\n') {
+                    println!("    {line}");
+                }
+            }
+        }
+    }
+}
+
+fn print_snapshot_content(
+    repo: &Repo,
+    snapshot: &Snapshot,
+    handle: &str,
+    format: ContentFormat,
+    source_context: Option<&mut SourceContext>,
+) -> io::Result<()> {
+    let content = segment::read_object(&repo.objects_dir(), &snapshot.hash).map_err(|error| {
+        io::Error::new(
+            error.kind(),
+            format!(
+                "frozen content for {} ({}) is unavailable: {error}",
+                snapshot.display_handle(),
+                snapshot.hash
+            ),
+        )
+    })?;
+    let range = ContentRange {
+        first_line: snapshot.a,
+        first_col: snapshot.a_col,
+        last_line: snapshot.b,
+        last_col: snapshot.b_col,
+    };
+    let source_widths = if format == ContentFormat::Numbered {
+        source_context
+            .and_then(|context| context.matching_widths(repo, &snapshot.file, range, &content))
+    } else {
+        None
+    };
+    let mut out = io::stdout().lock();
+    content::write_content_block(
+        &mut out,
+        Some(handle),
+        &content,
+        range,
+        format,
+        source_widths.as_deref(),
+    )
+}
+
 fn print_task_content(
     repo: &Repo,
-    t: &Task,
+    iter: &Iter,
+    task: &Task,
     format: ContentFormat,
     source_context: &mut SourceContext,
 ) -> io::Result<()> {
-    match segment::read_object(&repo.objects_dir(), &t.hash) {
-        Ok(content) => {
-            let range = ContentRange {
-                first_line: t.a,
-                first_col: t.a_col,
-                last_line: t.b,
-                last_col: t.b_col,
+    match &task.body {
+        TaskBody::Segment(snapshot) => print_snapshot_content(
+            repo,
+            snapshot,
+            &snapshot.display_handle(),
+            format,
+            Some(source_context),
+        ),
+        TaskBody::Link(link) => {
+            let IterSource::Connection {
+                source_covering,
+                target_covering,
+                ..
+            } = &iter.source
+            else {
+                unreachable!("link task in a covering iterator")
             };
-            let source_widths = (format == ContentFormat::Numbered)
-                .then(|| source_context.matching_widths(repo, &t.file, range, &content))
-                .flatten();
-            let handle = t.handle();
-            let mut out = io::stdout().lock();
-            content::write_content_block(
-                &mut out,
-                Some(&handle),
-                &content,
-                range,
+            print_snapshot_content(
+                repo,
+                &link.source,
+                &format!("source {source_covering}:{}", link.source.display_handle()),
                 format,
-                source_widths.as_deref(),
+                None,
+            )?;
+            print_snapshot_content(
+                repo,
+                &link.target,
+                &format!("target {target_covering}:{}", link.target.display_handle()),
+                format,
+                None,
             )
-        }
-        Err(_) => {
-            eprintln!("(content for {} unavailable in object store)", t.handle());
-            Ok(())
         }
     }
 }
 
 fn cmd_iter_new(name: &str, args: &[String]) -> io::Result<u8> {
+    if args.first().is_some_and(|arg| arg == "connection") {
+        cmd_iter_new_connection(name, &args[1..])
+    } else {
+        cmd_iter_new_covering(name, args)
+    }
+}
+
+fn ensure_new_iterator_path(repo: &Repo, name: &str) -> io::Result<()> {
+    if repo.iterators_dir().join(name).exists() {
+        Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            format!("iterator '{name}' already exists (rm it first to re-freeze)"),
+        ))
+    } else {
+        Ok(())
+    }
+}
+
+fn cmd_iter_new_covering(name: &str, args: &[String]) -> io::Result<u8> {
     let mut covering: Option<String> = None;
     let mut order = Order::File;
     let mut label: Option<String> = None;
@@ -2133,14 +2242,7 @@ fn cmd_iter_new(name: &str, args: &[String]) -> io::Result<u8> {
         )
     })?;
     let repo = current_repo()?;
-    if repo.iterators_dir().join(name).exists() {
-        return Err(io::Error::new(
-            io::ErrorKind::AlreadyExists,
-            format!("iterator '{name}' already exists (rm it first to re-freeze)"),
-        ));
-    }
-    // Resolve the covering now (accepting HEAD), but store its given name so
-    // a later reader sees what the user asked for.
+    ensure_new_iterator_path(&repo, name)?;
     let cov = resolve_covering(&repo, &covering)?;
     let selected: Vec<&CoveringEntry> = cov
         .entries
@@ -2165,9 +2267,11 @@ fn cmd_iter_new(name: &str, args: &[String]) -> io::Result<u8> {
     }
     let it = Iter {
         name: name.to_string(),
-        covering: cov.name.clone(),
-        order,
-        label,
+        source: IterSource::Covering {
+            covering: cov.name.clone(),
+            label: label.clone(),
+            order,
+        },
         cursor: None,
         tasks,
     };
@@ -2175,14 +2279,133 @@ fn cmd_iter_new(name: &str, args: &[String]) -> io::Result<u8> {
     let (_, _, _, total) = it.counts();
     println!(
         "froze covering '{}' into iterator '{}': {} task(s), order={}{}",
-        it.covering,
+        cov.name,
         name,
         total,
-        it.order.as_str(),
-        match &it.label {
+        order.as_str(),
+        match &label {
             Some(l) => format!(", label={l}"),
             None => String::new(),
         }
+    );
+    Ok(0)
+}
+
+fn cmd_iter_new_connection(name: &str, args: &[String]) -> io::Result<u8> {
+    let mut connection_name = None;
+    let mut order = ConnectionOrder::Source;
+    let mut index = 0;
+    while index < args.len() {
+        match args[index].as_str() {
+            "--order" => {
+                let value = args.get(index + 1).ok_or_else(|| {
+                    io::Error::new(io::ErrorKind::InvalidInput, "--order needs a value")
+                })?;
+                order = ConnectionOrder::parse(value)?;
+                index += 2;
+            }
+            "--label" => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "connection iterators do not accept --label",
+                ));
+            }
+            other if other.starts_with('-') => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("iter new connection: unexpected flag '{other}'"),
+                ));
+            }
+            other => {
+                if connection_name.replace(other.to_string()).is_some() {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        "iter new connection accepts one connection name",
+                    ));
+                }
+                index += 1;
+            }
+        }
+    }
+    let connection_name = connection_name.ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "iter <name> new connection <K> [--order source|target]",
+        )
+    })?;
+    let repo = current_repo()?;
+    ensure_new_iterator_path(&repo, name)?;
+    let connection = Connection::read(&repo, &connection_name)?;
+    let source_covering = Covering::read(&repo, &connection.source_covering)?;
+    let target_repo = resolve_target_repo(&repo, &connection)?;
+    let target_covering = Covering::read(&target_repo, &connection.target_covering)?;
+    let tasks =
+        iterator::freeze_connection(&connection, &source_covering, &target_covering, order)?;
+
+    let mut source_entries = Vec::with_capacity(connection.links.len());
+    let mut target_entries = Vec::with_capacity(connection.links.len());
+    for link in &connection.links {
+        let source_index = covering::endpoint_to_index(&source_covering, &link.a)
+            .expect("freeze_connection resolved every source endpoint");
+        let target_index = covering::endpoint_to_index(&target_covering, &link.b)
+            .expect("freeze_connection resolved every target endpoint");
+        source_entries.push(&source_covering.entries[source_index]);
+        target_entries.push(&target_covering.entries[target_index]);
+    }
+    cache::ensure_recorded_entries(&repo, &source_entries)?;
+    if target_repo.root == repo.root {
+        cache::ensure_recorded_entries(&repo, &target_entries)?;
+    } else {
+        let mut copied_hashes = std::collections::BTreeSet::new();
+        for entry in target_entries {
+            if !copied_hashes.insert(entry.hash.clone()) {
+                continue;
+            }
+            let content = cache::read_recorded_content(&target_repo, entry)?;
+            let segment = Segment {
+                file: entry.file.clone(),
+                a: entry.a,
+                b: entry.b,
+                label: entry.label.clone(),
+                content,
+            };
+            let written = segment::write_object(&repo.objects_dir(), &segment)?;
+            if written != entry.hash {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!(
+                        "copied target object hash changed for {}: expected {}, got {}",
+                        entry.loc(),
+                        entry.hash,
+                        written
+                    ),
+                ));
+            }
+        }
+    }
+
+    if tasks.is_empty() {
+        eprintln!("(warning: iterator '{name}' froze 0 links from '{connection_name}')");
+    }
+    let iter = Iter {
+        name: name.to_string(),
+        source: IterSource::Connection {
+            connection: connection.name.clone(),
+            source_covering: connection.source_covering.clone(),
+            target_peer: connection.target_peer.clone(),
+            target_covering: connection.target_covering.clone(),
+            order,
+        },
+        cursor: None,
+        tasks,
+    };
+    iter.write(&repo)?;
+    println!(
+        "froze connection '{}' into iterator '{}': {} link task(s), order={}",
+        connection.name,
+        name,
+        iter.tasks.len(),
+        order.as_str()
     );
     Ok(0)
 }
@@ -2250,10 +2473,16 @@ fn cmd_iter_next(name: &str, args: &[String]) -> io::Result<u8> {
         Some(idx) => {
             it.cursor = Some(idx);
             it.write(&repo)?;
-            println!("{}", it.tasks[idx].print_line());
+            print_task(&it.tasks[idx], &it);
             if content_format != ContentFormat::None {
                 let mut source_context = SourceContext::default();
-                print_task_content(&repo, &it.tasks[idx], content_format, &mut source_context)?;
+                print_task_content(
+                    &repo,
+                    &it,
+                    &it.tasks[idx],
+                    content_format,
+                    &mut source_context,
+                )?;
             }
             Ok(0)
         }
@@ -2270,10 +2499,16 @@ fn cmd_iter_current(name: &str, args: &[String]) -> io::Result<u8> {
     let it = Iter::read(&repo, name)?;
     match it.cursor {
         Some(idx) => {
-            println!("{}", it.tasks[idx].print_line());
+            print_task(&it.tasks[idx], &it);
             if content_format != ContentFormat::None {
                 let mut source_context = SourceContext::default();
-                print_task_content(&repo, &it.tasks[idx], content_format, &mut source_context)?;
+                print_task_content(
+                    &repo,
+                    &it,
+                    &it.tasks[idx],
+                    content_format,
+                    &mut source_context,
+                )?;
             }
             Ok(0)
         }
@@ -2302,29 +2537,27 @@ fn cmd_iter_resolve(name: &str, args: &[String], state: TaskState) -> io::Result
 }
 
 fn cmd_iter_choose(name: &str, args: &[String]) -> io::Result<u8> {
-    let addr = args
-        .first()
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "iter <name> choose <addr>"))?;
     let repo = current_repo()?;
     let mut it = Iter::read(&repo, name)?;
-    let idx = it.resolve_task(addr)?;
+    let idx = it.resolve_task(args)?;
     it.cursor = Some(idx);
     it.write(&repo)?;
-    println!("{}", it.tasks[idx].print_line());
+    print_task(&it.tasks[idx], &it);
     Ok(0)
 }
 
 fn cmd_iter_rewind(name: &str, args: &[String]) -> io::Result<u8> {
     let repo = current_repo()?;
     let mut it = Iter::read(&repo, name)?;
-    let idx = match args.first() {
-        Some(addr) => it.resolve_task(addr)?,
-        None => it.cursor.ok_or_else(|| {
+    let idx = if args.is_empty() {
+        it.cursor.ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::InvalidInput,
-                "iter <name> rewind [<addr>] — no cursor set, pass an address",
+                "iter <name> rewind — no cursor set, pass a task address",
             )
-        })?,
+        })?
+    } else {
+        it.resolve_task(args)?
     };
     if it.tasks[idx].state == TaskState::Pending {
         println!("{}\t(already pending)", it.tasks[idx].handle());
@@ -2387,7 +2620,7 @@ fn cmd_iter_peek(name: &str, args: &[String]) -> io::Result<u8> {
         for t in &it.tasks {
             println!("{}", t.print_line_stateful());
             if content_format != ContentFormat::None {
-                print_task_content(&repo, t, content_format, &mut source_context)?;
+                print_task_content(&repo, &it, t, content_format, &mut source_context)?;
             }
         }
         return Ok(0);
@@ -2403,7 +2636,13 @@ fn cmd_iter_peek(name: &str, args: &[String]) -> io::Result<u8> {
     for &idx in &pending {
         println!("{}", it.tasks[idx].print_line());
         if content_format != ContentFormat::None {
-            print_task_content(&repo, &it.tasks[idx], content_format, &mut source_context)?;
+            print_task_content(
+                &repo,
+                &it,
+                &it.tasks[idx],
+                content_format,
+                &mut source_context,
+            )?;
         }
     }
     Ok(0)
@@ -2433,7 +2672,7 @@ fn rm_iterator(args: &[String]) -> io::Result<u8> {
         ));
     }
     fs::remove_file(&path)?;
-    println!("removed iterator '{name}' (covering untouched)");
+    println!("removed iterator '{name}' (source untouched)");
     Ok(0)
 }
 
@@ -3018,6 +3257,19 @@ mod tests {
     }
 
     #[test]
+    fn connection_iterator_dispatch_reports_a_missing_connection_name() {
+        for args in [
+            vec!["connection".to_string()],
+            ["connection", "--order", "source"]
+                .map(String::from)
+                .to_vec(),
+        ] {
+            let error = cmd_iter_new("review", &args).unwrap_err().to_string();
+            assert!(error.contains("new connection <K>"), "{error}");
+        }
+    }
+
+    #[test]
     fn remap_scope_accepts_a_bare_covering_name() {
         let repo = temp_repo("remap-covering");
         initialize_test_repo(&repo);
@@ -3294,9 +3546,11 @@ mod tests {
         .unwrap();
         Iter {
             name: "review pass".to_string(),
-            covering: "draft".to_string(),
-            order: Order::File,
-            label: None,
+            source: IterSource::Covering {
+                covering: "draft".to_string(),
+                label: None,
+                order: Order::File,
+            },
             cursor: None,
             tasks: Vec::new(),
         }
@@ -3422,9 +3676,11 @@ mod tests {
         .unwrap();
         Iter {
             name: "review pass".to_string(),
-            covering: "draft".to_string(),
-            order: Order::File,
-            label: None,
+            source: IterSource::Covering {
+                covering: "draft".to_string(),
+                label: None,
+                order: Order::File,
+            },
             cursor: None,
             tasks: Vec::new(),
         }
@@ -3437,10 +3693,13 @@ mod tests {
         assert!(!removed.had_selection_policy);
         assert_eq!(removed.iterator_warnings.len(), 1);
         assert!(removed.iterator_warnings[0]
-            .contains("iterator 'review pass' originated from covering 'draft'"));
+            .contains("iterator 'review pass' references covering 'draft'"));
         assert!(removed.iterator_warnings[0].contains("remains usable after removal"));
         assert!(removed.iterator_warnings[0].contains("covmap rm iterator 'review pass'"));
-        assert_eq!(Iter::read(&repo, "review pass").unwrap().covering, "draft");
+        assert!(matches!(
+            Iter::read(&repo, "review pass").unwrap().source,
+            IterSource::Covering { covering, .. } if covering == "draft"
+        ));
         fs::remove_dir_all(repo.root).unwrap();
     }
 

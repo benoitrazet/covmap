@@ -943,9 +943,11 @@ fn migrate_v1_to_v2(repo: &Repo) -> io::Result<()> {
     for iname in crate::iterator::Iter::list(repo)? {
         let mut it = crate::iterator::Iter::read_format4(repo, &iname)?;
         for t in &mut it.tasks {
-            if let Some(n) = remap.get(&t.hash) {
-                t.hash = n.clone();
-                iter_tasks += 1;
+            if let Some(snapshot) = t.segment_mut() {
+                if let Some(n) = remap.get(&snapshot.hash) {
+                    snapshot.hash = n.clone();
+                    iter_tasks += 1;
+                }
             }
         }
         it.write_format4(repo)?;
@@ -1820,7 +1822,11 @@ mod tests {
         let connection = Connection::read_format4(&repo, "self").unwrap();
         assert_eq!(connection.source_covering, escaped);
         assert_eq!(connection.target_covering, escaped);
-        assert_eq!(Iter::read_format4(&repo, "work").unwrap().covering, escaped);
+        let iterator = Iter::read_format4(&repo, "work").unwrap();
+        assert!(matches!(
+            iterator.source,
+            crate::iterator::IterSource::Covering { covering, .. } if covering == escaped
+        ));
         assert_eq!(
             fs::read_to_string(repo.selection_dir(&escaped).unwrap().join("include")).unwrap(),
             "src/\n"
