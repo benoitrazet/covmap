@@ -637,51 +637,56 @@ the last is probabilistic.
 
 \section{Iterators}\label{sec:iterators}
 
-A covering says \emph{what} the pieces of a project are; it says nothing
-about \emph{in what order} an external consumer should work through them,
-or \emph{how far} that work has got. An \emph{iterator} adds exactly that:
-it freezes a covering into an ordered, stateful worklist over which a
-consumer (an agent, a human, a script) advances one segment at a time. It
-is a layer strictly \emph{over} a covering --- it never mutates segments,
-coverings, or connections.
+A covering says what the pieces are. A connection says which pieces
+correspond. Neither records in what order a consumer should review its items
+or how far that work has got. An \emph{iterator} freezes either source into an
+ordered, stateful worklist. It never mutates segments, coverings,
+connections, links, or peer bindings.
 
 \begin{definition}[Iterator]\label{def:iterator}
-Let $\Cov$ be a covering of $A$ and let $\ell$ be an optional label. Write
-$\Cov \restriction \ell$ for the sub-multiset of segments of $\Cov$ whose
-label is $\ell$, and $\Cov \restriction \top = \Cov$ when no label is
-given. An \emph{iterator} over $\Cov$ is a tuple
-$\mathcal{I} = (\Cov, \ell, \tau, <, \mathrm{st}, \eta_\tau, \gamma)$ where
+An iterator source $Q$ is either:
+\begin{enumerate}[label=(\roman*),leftmargin=3em,itemsep=1pt]
+\item a covering $\Cov$ with an optional label $\ell$, whose items are the
+      segments of $\Cov \restriction \ell$ (and
+      $\Cov \restriction \top = \Cov$); or
+\item a connection $\kappa \subseteq \Cov^A \times \Cov^B$ whose stored
+      links all resolve in their endpoint coverings.
+\end{enumerate}
+An \emph{iterator} over $Q$ is a tuple
+$\mathcal{I} = (Q,\tau,<,\mathrm{st},\eta_\tau,\gamma)$ where
 \begin{itemize}[leftmargin=2em,itemsep=1pt]
-\item $\tau$ is a finite sequence of \emph{tasks}, one per segment of
-      $\Cov \restriction \ell$, each task freezing that segment's tuple
-      $(\hash(s),\ f, a, a_c, b, b_c,\ \mathrm{label}(s),\ \nu)$ at the
-      moment the iterator is created;
-\item $<$ is a total order on $\tau$ (the enumeration order);
-\item $\mathrm{st} : \tau \to \{\textsc{pending}, \textsc{done},
-      \textsc{skipped}\}$ is the \emph{state map}, initially
-      $\mathrm{st}(t) = \textsc{pending}$ for every task; and
+\item $\tau$ is a finite sequence of \emph{tasks}, one per source item;
+\item a \emph{segment task} freezes
+      $(\hash(s),f,a,a_c,b,b_c,\mathrm{label}(s),\nu)$;
+\item a \emph{link task} freezes the stored endpoint pair, the corresponding
+      source and target segment tuples, the connection route, and the link
+      note $\eta_\kappa(s,t)$ as immutable \emph{rationale};
+\item $<$ is a total order on $\tau$;
+\item $\mathrm{st} : \tau \to \{\textsc{pending},\textsc{done},
+      \textsc{skipped}\}$ is initially \textsc{pending} everywhere;
 \item $\eta_\tau : \tau \rightharpoonup \mathrm{Text}$ assigns an optional
-      arbitrary-text \emph{task note}, the verdict of one pass over a task;
-\item $\gamma \in \tau \cup \{\bot\}$ is the \emph{cursor}, the one task
-      the consumer is currently on ($\bot$ before the first task).
+      mutable \emph{task note}, the verdict of one pass; and
+\item $\gamma \in \tau \cup \{\bot\}$ is the \emph{cursor}, unset before the
+      first task.
 \end{itemize}
 A task is \emph{active} exactly when $\gamma$ points at it and it is
 \textsc{pending}; there is no stored \textsc{active} state.
 \end{definition}
 
-The iterator is a \emph{snapshot}, not a live view. Iterator creation ensures
-that $\sigma_A$ is defined for every frozen task. Because $\tau$ records each
-segment's hash at creation time and those task objects are retained
-append-only, every frozen task's content stays retrievable no matter how the
-files, the covering, or the connections are later changed --- even if the
-covering is deleted. The line numbers a task carries are a \emph{hint} to the
-current on-disk position; the frozen hash is the anchor.
+The iterator is a snapshot, not a live view. Creation retains every frozen
+hash in the iterator repository's append-only object store. For a connection
+from $A$ to $B$, this includes copying each target object's recorded bytes
+from $B$ into $A$. A link iterator is created only when both endpoints of
+every stored link resolve and every endpoint object is available. Its tasks
+therefore remain readable after either covering, the connection, or the peer
+binding is changed or removed. Rendering reads retained hashes only; it never
+re-resolves live source ranges or the peer. Locations are hints; frozen hashes
+are the content anchors.
 
-Two enumeration orders are canonical: \emph{file order} (by path, then by
-start position --- natural reading order) and \emph{label order} (grouping
-tasks that share a label). A label filter $\ell$ narrows the enumerated set
-to one label, e.g.\ \texttt{unknown} for a backfill of the not-yet-refined
-segments.
+Covering iterators use \emph{file order} (path, then start position) or
+\emph{label order}. A label filter narrows their source items. Connection
+iterators use \emph{source order} (source position, then target position, then
+stored endpoint pair) or the symmetric \emph{target order}.
 
 \begin{definition}[Advance]\label{def:advance}
 The \emph{advance} operation moves the cursor to the $<$-least
@@ -714,22 +719,15 @@ and until then advance always has a next task to offer.
 
 The complete-enumeration invariant of Proposition~\ref{prop:enumeration} is
 to a worklist what the partition invariants (C1--C3,
-Definition~\ref{def:covering}) are to a covering: C1--C3 guarantee that
-every character lies in exactly one segment, and complete enumeration
-guarantees that every segment (of the filtered set) is eventually visited
-and resolved exactly through \textsc{done}/\textsc{skipped}, with none
-stranded. An iterator's cursor and state map are pure bookkeeping over the
-frozen order; they add no way to reach a character or a segment that the
-covering did not already contain, so the invariant composes cleanly with
-C1--C3 rather than qualifying them.
+Definition~\ref{def:covering}) are to a covering. It guarantees that every
+frozen segment or link task is eventually visited and resolved through
+\textsc{done}/\textsc{skipped}, with none stranded. The cursor and state map
+are pure bookkeeping over the frozen source.
 
 \begin{remark}[No drift state on a task]\label{rem:iterator-drift}
-A task has no \textsc{stale} state. Freezing ensures its object is cached, and
-retaining that object append-only means the task's content is always the bytes
-recorded at creation; if the file later drifts (\S\ref{sec:complexity}) that
-is a property of the covering, surfaced by \texttt{status} and repaired by
-\texttt{recut}/diff-remap, not of the iterator, whose task still resolves to
-its frozen content via \texttt{cat-segment}.
+A task has no \textsc{stale} state. Retained objects make its content the
+bytes recorded at creation. Later file, covering, connection, or peer changes
+belong to live project state, not to the frozen iterator.
 \end{remark}
 
 \section{An interface for \texttt{covmap}}\label{sec:interface}
@@ -1063,10 +1061,16 @@ prefix. Bare \texttt{covmap iter} lists all iterators.
 
 \begin{itemize}[leftmargin=2em,itemsep=2pt]
 \item \texttt{covmap iter $I$ new $C$ [--order file|label] [--label $\ell$]}\\
-      Freeze covering $C$ into the ordered worklist $\mathcal{I}$
-      (Definition~\ref{def:iterator}). \texttt{--order} defaults to
-      \texttt{file}; \texttt{--label $\ell$} restricts $\tau$ to the
-      segments labelled $\ell$. The cursor starts at $\bot$.
+      Freeze covering $C$ into segment tasks. \texttt{--order} defaults to
+      \texttt{file}; \texttt{--label $\ell$} restricts the task sequence.
+      The cursor starts at $\bot$.
+\item \texttt{covmap iter $I$ new connection $K$
+      [--order source|target]}\\
+      Freeze every resolved link of connection $K$ into a two-sided link
+      task. \texttt{--order} defaults to \texttt{source}. Creation fails
+      without publishing the iterator if a peer, covering, endpoint, or
+      recorded object is unavailable. An empty connection creates a finished
+      iterator with a warning.
 \item \texttt{covmap iter $I$ next [--content|--content-plain|--no-content]}\\
       \emph{Advance} (Definition~\ref{def:advance}): move the cursor to
       the $<$-least \textsc{pending} task and print it. Refused while the
@@ -1081,19 +1085,23 @@ prefix. Bare \texttt{covmap iter} lists all iterators.
       Set $\mathrm{st}(\gamma)$ to \textsc{done} / \textsc{skipped},
       optionally recording a note. Omitting the message option clears an
       earlier task note. Neither advances.
-\item \texttt{covmap iter $I$ choose <addr>}\\
-      Move the cursor to task \texttt{<addr>} (a jump); every task's state
-      is untouched, so completeness is preserved.
-\item \texttt{covmap iter $I$ rewind [<addr>]}\\
+\item \texttt{covmap iter $I$ choose <addr>} /
+      \texttt{choose <source> <target>}\\
+      Move the cursor to one segment task or one link task. Link addresses
+      match the frozen source and target snapshots as an ordered pair.
+      Every task's state is untouched, so completeness is preserved.
+\item \texttt{covmap iter $I$ rewind [<addr>]} /
+      \texttt{rewind [<source> <target>]}\\
       Reset a \textsc{done}/\textsc{skipped} task to \textsc{pending}
       (default: the cursor's task).
 \item \texttt{covmap iter $I$ peek [--all]
       [--content|--content-plain|--no-content]}\\
       Look ahead, without advancing, at the \textsc{pending} tasks in order
       (the set \texttt{choose} may target, including the active one);
-      \texttt{--all} lists the whole worklist tagged with each task's state,
-      and explicit \texttt{--content} or \texttt{--content-plain} also prints
-      frozen bytes. Peek remains compact by default.
+      \texttt{--all} lists the whole worklist tagged with each task's state
+      and task note; for link tasks it also includes the frozen rationale.
+      Explicit \texttt{--content} or \texttt{--content-plain} prints frozen
+      bytes. Peek remains compact by default.
 \item \texttt{covmap iter $I$ status}\\
       Reports the resolved fraction $(k+m)/n$ (done $k$ plus skipped $m$ of
       $n$ tasks), which reaches $n/n$ exactly at exhaustion, and marks the
