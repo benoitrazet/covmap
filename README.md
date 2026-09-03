@@ -87,7 +87,7 @@ There are no runtime dependencies beyond `sha2`.
   … -m`. Like a name it is covering-local and not part of the hash, so
   editing it never causes drift.
 - A **link note** is optional arbitrary multiline rationale about one mapping
-  pair. A **task note** is the verdict recorded by one iterator pass.
+  pair. A **task note** is the verdict recorded for one iterator task.
   `annotate`, `link`, `iter done`, and `iter skip` all accept repeatable
   `-m`/`--message` values, joined as blank-line-separated paragraphs.
 - A **connection** is a relation between segments of one covering
@@ -104,14 +104,13 @@ There are no runtime dependencies beyond `sha2`.
   segment's identity or breaks a link.
 - Sharing is automatic: any two coverings producing a segment with
   the same content end up referencing the same object.
-- An **iterator** freezes a covering into an ordered, stateful worklist
-  (`covmap iter <name> new <C>`): each segment becomes a task you pull one
-  at a time and mark `done`/`skipped`. It is a resumable, on-disk work
-  plan layered over the covering — it never mutates it. Creation retains every
-  selected task object; a missing clean object is reconstructed, while a
-  drifted cache miss refuses the freeze with restore-and-hydrate guidance.
-  `next` and `current` include the frozen task content by default;
-  `--no-content` selects the compact task row.
+- An **iterator** freezes a covering or connection into an ordered, stateful
+  worklist. A covering iterator has one task per selected segment. A connection
+  iterator has one task per link, including both endpoint snapshots and the
+  frozen link rationale. It is a resumable, on-disk work plan that never
+  mutates its source. Creation retains every task object locally. `next` and
+  `current` include frozen content by default; a link task shows both sides.
+  `--no-content` selects compact metadata.
 
 There are no built-in segmentation rules. `covmap cover` walks the
 repo and emits a single whole-file segment labelled `unknown` for
@@ -201,7 +200,7 @@ Run `covmap help` for the full reference. Top-level porcelain:
 | `connect <C_A> [<peer>:]<C_B> [<K>]` | Create an empty connection; omit `<peer>:` for another covering in the same repository. |
 | `link <K> <A> <B> [-m <msg>]...` | Add a link with an optional multiline note; repeated values form paragraphs. Each endpoint accepts `@name`, a hash prefix, or `file:line[:col]`. A bare re-link preserves its note, while `-m ""` clears it. |
 | `prune <K>` | Drop links whose endpoints have left their coverings. |
-| `iter [<name> <verb> ...]` | Freeze a covering into an ordered, resumable worklist; `done`/`skip` accept repeatable message values for multiline task verdicts. Bare `iter` lists all. |
+| `iter [<name> <verb> ...]` | Freeze a covering (`new <C>`) or connection (`new connection <K>`) into an ordered, resumable worklist. Connection tasks include both endpoints and their rationale. `done`/`skip` record task verdicts. Bare `iter` lists all. |
 | `html [-o <path>] [--covering <C>] [--connection <K>]` | Render a static HTML browser (one connection; auto-selected when only one exists). |
 | `migrate [--recover-covering <legacy>]...` | Upgrade `.covmap/` formats 1 through 4 to format 5; optionally identify an unreferenced traversal-created legacy ref. |
 
@@ -425,7 +424,7 @@ covmap does not install hooks or write `.git/`.
   coverings/<name>     # covered files + one segment hash per line
   connections/<name>   # portable peer/covering metadata + links/note stanzas
   local/peers          # ignored checkout-local peer bindings
-  iterators/<name>     # a covering frozen into an ordered, stateful worklist
+  iterators/<name>     # a covering or connection frozen into a local worklist
 ```
 
 Every command checks `.covmap/version` and refuses to operate on a

@@ -233,24 +233,30 @@ and `fsck --offline --hydrate`; it never changes refs or accepts drifted bytes.
 included files. The repository ignore applies to every covering; the specific
 ignore adds exclusions for `C`. See **covering-input selection**.
 
-**Iterator** **[T][R][S]** — a covering frozen into an ordered, stateful
-*worklist*: each segment becomes a **task** an external consumer (an agent,
-a human, a script) pulls one at a time, works against, and marks resolved.
-A snapshot layered *over* a covering — it records a per-task state and a
-**cursor** but never mutates segments, coverings, or connections; because
-iterator creation ensures each task object is present and those objects are
-retained append-only, each frozen task's content stays retrievable even after
-the covering is edited or deleted. Stored at
+**Iterator** **[T][R][S]** — a covering or connection frozen into an ordered,
+stateful *worklist*. A covering iterator contains one segment **task** per
+selected segment. A **connection iterator** contains one **link task** per
+link. A consumer pulls one task at a time and marks it resolved. The iterator
+records task states and a **cursor** but never mutates its source. Creation
+retains every frozen object append-only in the iterator repository. Frozen
+content therefore remains retrievable after later edits, removals, or peer
+unbinding. Stored at
 `.covmap/iterators/<name>`, a directory that was additive when introduced.
 Format 5 changes its task-note encoding to an adjacent length-prefixed stanza.
 Driven by `covmap iter <name> <verb>`; removed by `covmap rm iterator <name>`.
 Has several sub-concepts (below).
 
-**Task** **[T][R][S]** — one entry of an **iterator**: a segment frozen at
-`new` time (its hash, location, label, and name) together with a **task
-state** and an optional note. Its content is anchored by the frozen hash;
-the line numbers are a hint to the current position. Sub-concept of
-**iterator**.
+**Connection iterator** **[T][R][S]** — an **iterator** whose source is a
+connection. `new connection <K>` freezes one **link task** per link only when
+every endpoint resolves. Both endpoint objects are retained in the source
+repository. Later connection, covering, or peer changes do not alter the
+worklist.
+
+**Task** **[T][R][S]** — one entry of an **iterator**. A segment task freezes
+one segment's hash, location, label, and name. A **link task** freezes two such
+snapshots and the link rationale. Both forms add a **task state** and optional
+**task note**. Content is anchored by frozen hashes; locations are historical
+hints. Sub-concept of **iterator**.
 
 **Task note** **[T][R][S]** — optional arbitrary multiline verdict about one
 iterator **task** during one pass. Repeatable `iter done/skip -m` values form
@@ -313,6 +319,12 @@ one **link**, recording why its two endpoints correspond. Repeatable
 `link -m` values form ordered paragraphs. Stored in format 5 as an adjacent
 **note stanza** and escaped only when emitted through line-oriented plumbing.
 
+**Link task** **[T][R][S]** — one frozen mapping claim in a **connection
+iterator**. It contains the source and target segment snapshots, the immutable
+link rationale, mutable **task state**, and mutable **task note**. `next` and
+`current` render both retained contents. `choose` and addressed `rewind`
+require a source and target address.
+
 **Local state** **[T][R][S]** — covmap operational state excluded from the
 default project artifact: the reconstructible object cache,
 checkout-specific peer bindings, iterator work state and retained objects,
@@ -372,7 +384,7 @@ object store or causes **drift**, and it travels with the segment across
 **split** (first fragment keeps it) / **merge** (surviving side) /
 **recut** / **diff-remap**. Distinct from the two **note** senses: a segment
 message is about *the segment itself*, a **link**'s note is about a *mapping*,
-and an iterator **task**'s note is about *one sweep step*.
+and an iterator **task note** is about *one sweep step*.
 
 **Segment name** **[T][R][S]** — an optional, stable, human-meaningful
 string attached to a segment (e.g. `intro`, `req-1`), unique within its

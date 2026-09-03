@@ -348,7 +348,7 @@ straight by *what the text is about*:
 | **name** | a stable slug identity of a segment | no |
 | **message** | why *this segment* (rationale/provenance) | no |
 | link note | why *this mapping* (A↔B) | n/a |
-| iterator task note | *this sweep's* verdict on a segment | n/a |
+| iterator task note | *this sweep's* verdict on a segment or link | n/a |
 
 All three message-bearing operations use the same explicit-input convention:
 repeat `-m`/`--message` for ordered paragraphs. A single value may also
@@ -486,7 +486,7 @@ covmap ls -l main queue.md errors.md # narrow: union of two files
 covmap show main:queue.md            # decomposition: content + mapped image
 covmap show main:queue.md:8..11      # both intersecting segments, in full
 covmap show --label reviewed main    # label lens: concern across files
-covmap show queue_links @enqueue-op <impl-hash> # both endpoint contents
+covmap show queue_links @enqueue-op b5368af9    # both endpoint contents
 covmap show queue_links              # degree hubs + readable notes
 ```
 
@@ -536,22 +536,27 @@ intended. `covmap show main:@enqueue-op` on a single segment shows its content,
 links in both directions, and drift state, naming the fix command if it has
 drifted.
 
-## 11. Iterators: work the covering as a worklist
+## 11. Iterators: worklists over coverings and connections
 
-A covering says *what* the pieces are. An **iterator** freezes it into an
-*ordered, stateful worklist*: each segment becomes a **task** you pull one
-at a time, work against, and mark `done` or `skipped`. The cursor and
-per-task state live on disk (`.covmap/iterators/<name>`), so the plan is
-durable and resumable — after a crash or a context compaction, `covmap iter
-review current` re-establishes exactly where you were. It is a **snapshot**
-layered *over* the covering: it never mutates a segment, so we run it here,
-on the clean refined covering, before the drift edits below.
+An **iterator** freezes a source into an ordered, stateful worklist. A covering
+produces one task per selected segment. A connection produces one task per
+link. The cursor, task state, and verdict live in
+`.covmap/iterators/<name>`, so `current` restores the exact task after an
+interruption.
 
-`iter new` first ensures every selected task has recorded bytes. On an empty
-cache it reads each selected source file once and reconstructs only ranges that
-still match their covering hashes. If a selected range has drifted, iterator
-creation fails with restore-and-hydrate guidance and leaves no partial
-worklist.
+Every iterator is a snapshot. It retains frozen content locally and never
+mutates its source.
+
+### Sweep a covering segment by segment
+
+A covering iterator freezes one task per selected segment. `iter new` first
+ensures every selected task has recorded bytes. On an empty cache it reads each
+selected source file once and reconstructs only ranges that still match their
+covering hashes. If a selected range has drifted, creation fails with
+restore-and-hydrate guidance and leaves no partial worklist.
+
+It is a snapshot layered over the covering. It never mutates a segment, so we
+run it here on the clean refined covering before the drift edits below.
 
 Freeze `main` in reading order, then check the tally:
 
@@ -635,6 +640,69 @@ untouched:
 ```sh
 covmap rm iterator review
 ```
+
+### Review a connection link by link
+
+A connection iterator uses one link as its unit of work. Cursor and task-state
+behavior is unchanged.
+
+Freeze `queue_links`. Each task contains both endpoint snapshots and the link
+rationale:
+
+```sh
+covmap iter mapping-review new connection queue_links --order source
+covmap iter mapping-review next
+```
+
+The abridged shape is:
+
+```text
+link @queuefull-clause -> b5368af9628e9079
+  source  main : QueueFull-meaning  errors.md:3:17..4
+  target  impl:main : unknown  queue.rs:1..15
+  rationale
+    QueueFull guard
+--- content source main:@queuefull-clause ---
+...
+--- content target main:b5368af9628e9079 ---
+...
+```
+
+`next` shows the source metadata, target metadata, rationale, and two numbered
+content blocks. The target bytes have been copied into the source repository.
+The review therefore survives loss of the live peer binding:
+
+```sh
+covmap rm peer impl
+covmap iter mapping-review current
+covmap peer bind impl ../impl_rs
+```
+
+Finish the current claim, then enumerate the rest with the same loop:
+
+```sh
+covmap iter mapping-review done -m "mapping claim verified"
+until covmap iter mapping-review finished; do
+  covmap iter mapping-review next
+  covmap iter mapping-review done -m "mapping claim verified"
+done
+covmap iter mapping-review status
+covmap rm iterator mapping-review
+```
+
+For manual jumps, a link task requires both roles:
+
+```sh
+covmap iter mapping-review choose @dequeue-op b5368af9
+covmap iter mapping-review rewind @dequeue-op b5368af9
+```
+
+The source is named, so it uses `@dequeue-op`. The anonymous target segment
+uses the hash shown in step 9.
+
+`peek --all` keeps one physical row per link. It includes the state, escaped
+rationale, and escaped task verdict. The rationale explains why the link
+exists. The verdict records what this review concluded.
 
 An iterator is *not* a drift tracker. `iter new` retains every frozen task's
 recorded bytes, so the worklist remains stable; drift belongs to the live
@@ -916,7 +984,7 @@ the List / Source views of HEAD's covering.
 | annotate (segment message) | 8 |
 | connect / link / addressing / rename repair / typed removal | 9 |
 | show / grep / diff / fsck | 10 |
-| iterator: freeze + sweep a worklist | 11 |
+| iterator: sweep a covering; review a connection link by link | 11 |
 | drift: recut (named link survives) | 12 |
 | drift: diff-remap | 13 |
 | drift: fingerprint proposal | 14 |

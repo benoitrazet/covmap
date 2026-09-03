@@ -162,6 +162,12 @@ impl CoveringEntry {
         (self.a, self.a_col.unwrap_or(0))
     }
 
+    pub fn cmp_position(&self, other: &Self) -> std::cmp::Ordering {
+        self.file
+            .cmp(&other.file)
+            .then(self.sort_key().cmp(&other.sort_key()))
+    }
+
     /// Whether this segment spans only whole lines: it starts at the
     /// first character of its first line and ends at the end of its
     /// last line. Such a segment occupies its own visual row when
@@ -179,6 +185,23 @@ impl CoveringEntry {
         match &self.name {
             Some(n) => format!("@{n}"),
             None => self.hash.clone(),
+        }
+    }
+
+    /// Compact handle for human-facing output: a stable name when present,
+    /// otherwise the short content hash.
+    pub fn display_handle(&self) -> String {
+        self.name
+            .as_ref()
+            .map(|name| format!("@{name}"))
+            .unwrap_or_else(|| short_hash(&self.hash).to_string())
+    }
+
+    pub fn label_display(&self) -> &str {
+        if self.label.is_empty() {
+            "-"
+        } else {
+            &self.label
         }
     }
 }

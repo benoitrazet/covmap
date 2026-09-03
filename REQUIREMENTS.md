@@ -270,30 +270,39 @@ target unchecked rather than misclassifying every target endpoint as broken;
 commands that need target bytes or mutate the relation shall fail with binding
 recovery guidance.
 
-## req21 — Coverings as consumable work plans (iterators)
-covmap shall freeze a covering — optionally filtered to a single label —
-into an *iterator*: an ordered, stateful worklist whose tasks a consumer
-(an agent, a human, a script) pulls one at a time, works against, and
-marks `done` or `skipped`. An iterator is a snapshot layered over the
-covering: it records a per-task state and a cursor but never mutates
-segments, coverings, or connections, and — because the object store is
-append-only — each frozen task's content stays retrievable even after the
-covering is edited or deleted. Iterator creation shall ensure every frozen
-task object is present; unlike a live covering entry, a deleted covering
-cannot later reconstruct that task from source coordinates. It shall
-remain operationally independent after supported covering removal even if its
-source covering becomes unavailable. Removal shall warn about the recorded
-origin but proceed; `fsck` shall not treat an absent origin as an iterator error.
-The iterator shall guarantee the following form of
-**complete enumeration**:
-`next` advances to the first pending task in the frozen order and is
-refused while the current task is still pending, so no task is stepped over
-unresolved and iteration is exhausted exactly when every task is `done` or
-`skipped`. Resolving with `done` or `skip` without a `-m` / `--message`
-value shall clear any earlier task note. Repeated message options shall form
-ordered paragraphs in one arbitrary multiline task note. Iterators live under
-`.covmap/iterators/`; format 5 changes their task-note encoding to an adjacent
-length-prefixed stanza.
+## req21 — Coverings and connections as consumable work plans (iterators)
+covmap shall freeze either a covering or a connection into an *iterator*: an
+ordered, stateful worklist whose tasks a consumer pulls one at a time and
+marks `done` or `skipped`. A covering iterator shall contain one frozen
+segment task per selected entry and may filter one label. A connection
+iterator shall contain one frozen link task per stored link, including both
+resolved endpoint snapshots and the link note as immutable rationale.
+
+Connection-iterator creation shall be all-or-nothing. It shall require the
+target peer, both coverings, every endpoint, and every recorded endpoint
+object. Source objects shall use the existing local retention path. Target
+objects shall be copied into the iterator repository's object store under
+their content hashes. `next` and `current` shall render endpoint metadata,
+rationale, and both retained contents without consulting live source ranges
+or the peer. Link tasks shall be addressed by an ordered frozen source/target
+pair. Connection order shall be deterministic by source or target position.
+
+Every iterator shall record one common per-task state map, task-note map, and
+cursor without mutating segments, coverings, connections, links, or peer
+bindings. Retained task content shall remain usable after an origin, covering,
+connection, or peer binding is edited or removed. `fsck` shall validate the
+iterator ref syntax but shall not require any origin or retained object to
+remain present; missing retained content shall fail only when rendered.
+
+The iterator shall guarantee **complete enumeration**: `next` advances to the
+first pending task in frozen order and is refused while the current task is
+still pending. Exhaustion holds exactly when every task is `done` or
+`skipped`. Resolving without `-m` / `--message` shall clear an earlier task
+note. Repeated message options shall form ordered paragraphs in one arbitrary
+multiline task note. Iterators live under `.covmap/iterators/`. Existing
+covering refs keep their encoding. Connection iterator refs use
+`# kind=connection`, fixed link/source/target blocks, an optional rationale
+stanza, then an optional task-note stanza. Both stanzas are length-prefixed.
 
 ## req22 — Segment messages (annotation)
 covmap shall let a segment carry an optional, free-form *message*: durable,
