@@ -40,6 +40,9 @@ via the [covmap skill](../../.claude/skills/covmap/SKILL.md).
   lifecycle command, resolving a connection blocker while retaining an
   advisory iterator, shared objects, `HEAD`, and covering-specific selection
   policy.
+- **T14_connection_iterator** — freeze a connection into one task per link,
+  review both endpoints and rationale, then finish from retained content after
+  removing the live peer binding.
 
 ## Running a task
 

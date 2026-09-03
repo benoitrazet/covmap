@@ -419,12 +419,10 @@ assert "single-link show includes both role-qualified endpoint contents" bash -c
     && printf '%s\n' \"\$out\" | grep -q '^--- content target main:'"
 
 #############################################################################
-hr "11. iterator: freeze the covering into a worklist and sweep it  (REQ21)"
+hr "11. iterators: freeze coverings or connections into worklists  (REQ21)"
 #############################################################################
-# An iterator freezes the covering into an ordered, stateful worklist: each
-# segment becomes a task you pull one at a time and mark done/skipped. It is
-# a snapshot layered OVER the covering — it never mutates segments — so we
-# run it here on the clean, refined covering before the drift steps below.
+# A covering iterator freezes one task per selected segment. It is a snapshot
+# layered over the covering and never mutates segments.
 ( cd "$WORK/spec" && run iter review new main --order file )
 ( cd "$WORK/spec" && run iter review status )
 
@@ -519,6 +517,38 @@ assert "label-filtered iterator froze the two selected unknown segments" \
 # Delete the main review iterator; keep `backfill` to demonstrate that a
 # frozen iterator remains usable after its origin covering is removed.
 ( cd "$WORK/spec" && run rm iterator review )
+
+# A connection iterator freezes one task per link. Each task includes both
+# endpoint snapshots and the frozen link rationale.
+( cd "$WORK/spec" && run iter mapping-review new connection queue_links --order source )
+( cd "$WORK/spec" && run iter mapping-review peek --all )
+assert "connection iterator froze one task per link with rationale" bash -c "
+  out=\$(cd '$WORK/spec' && '$COVMAP' iter mapping-review peek --all)
+  [[ \$(printf '%s\n' \"\$out\" | wc -l | tr -d ' ') -eq 3 ]] \
+    && printf '%s\n' \"\$out\" | grep -qF '$DEQUEUE_PLUMBING'"
+
+( cd "$WORK/spec" && run iter mapping-review next )
+( cd "$WORK/spec" && run rm peer impl )
+assert "connection iterator renders both frozen sides without its peer" bash -c "
+  out=\$(cd '$WORK/spec' && '$COVMAP' iter mapping-review current)
+  [[ \$(printf '%s\n' \"\$out\" | grep -c '^--- content ') -eq 2 ]] \
+    && printf '%s\n' \"\$out\" | grep -q '^  rationale$'"
+( cd "$WORK/spec" && run peer bind impl ../impl_rs )
+( cd "$WORK/spec" && run iter mapping-review done -m "mapping claim verified" )
+( cd "$WORK/spec" && bash -c '
+  until "'"$COVMAP"'" iter mapping-review finished; do
+    "'"$COVMAP"'" iter mapping-review next
+    "'"$COVMAP"'" iter mapping-review done -m "mapping claim verified"
+  done
+' )
+# Pair addressing uses the named source and the anonymous target's hash prefix.
+( cd "$WORK/spec" && run iter mapping-review choose @dequeue-op b5368af9 )
+( cd "$WORK/spec" && run iter mapping-review rewind @dequeue-op b5368af9 )
+( cd "$WORK/spec" && run iter mapping-review done -m "mapping claim verified" )
+( cd "$WORK/spec" && run iter mapping-review status )
+assert "connection iterator completed every frozen link" \
+  bash -c "( cd '$WORK/spec' && '$COVMAP' iter mapping-review finished )"
+( cd "$WORK/spec" && run rm iterator mapping-review )
 
 echo "  basic covering removal:"
 ( cd "$WORK/spec" && run cover scratch )

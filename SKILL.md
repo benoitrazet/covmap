@@ -83,7 +83,7 @@ covmap has five places text can attach. Pick by *what the text is about*:
 | **name** | a segment | stable *slug identity* (`@enqueue`); no spaces/`:` | no | `covmap name` |
 | **message** | a segment | free-form *why this segment* (rationale, provenance, why (un)mapped) | no | `covmap annotate -m` |
 | **link note** | a link | *why this mapping* (A↔B) | n/a | `covmap link … -m <msg>...` |
-| **task note** | an iterator task | *this sweep's verdict* on a segment (transient) | n/a | `covmap iter … done/skip -m <msg>...` |
+| **task note** | an iterator task | *this sweep's verdict* on a segment or link | n/a | `covmap iter … done/skip -m <msg>...` |
 
 Rule of thumb: **message** = a durable fact about the segment; **link
 note** = about a correspondence; **task note** = about one pass of work.
@@ -155,7 +155,7 @@ are unique.
 | `covmap connect <C_A> [<peer>:]<C_B> [<K>]` | Create an empty connection. Omit `<peer>:` for a same-repository target (`connect main main audit`). | yes |
 | `covmap link <K> <A> <B> [-m <msg>]...` | Add a link. Repeated messages form blank-line-separated paragraphs in one multiline note. `<A>`/`<B>` are segment addresses (`@name`, hash prefix, or position); a named segment is stored by `@name` so the link survives content edits. Re-linking with a new message updates the note, `-m ""` clears it, and a bare re-link keeps it. | no |
 | `covmap prune <K>` | Drop links whose endpoints have disappeared from their coverings. | yes |
-| `covmap iter [<name> <verb> ...]` | **Freeze a covering into an ordered, resumable worklist.** Bare `iter` lists all iterators; see "Work a covering as a worklist" below. | yes |
+| `covmap iter [<name> <verb> ...]` | **Freeze a covering or connection into an ordered, resumable worklist.** Bare `iter` lists all iterators; see "Work a covering or connection as a worklist" below. | yes |
 | `covmap migrate [--recover-covering <legacy>]...` | Upgrade supported legacy repositories to the current format. Recovery identifies an otherwise-unreferenced unsafe legacy ref; covmap derives the replacement name. | yes |
 | `covmap fsck [--offline [--hydrate]]` | Verify partitions, source hashes, present cache objects, and connection endpoints. Missing clean live objects are valid; offline mode skips external repositories and may hydrate. | yes |
 | `covmap html [-o <path>] [--covering <C>] [--connection <K>]` | Render a static HTML browser. For humans, not you. Source, Target, and Compare show every file line with its original line number. Shows one connection at a time: auto-selected when only one exists, otherwise `--connection K` is required (with no connections, shows List/Source of HEAD's covering). `--covering`/`--connection` select what it shows independent of HEAD/cwd; `--connection K` fixes the source to K's source covering and renders K's target side in the Target/Compare views (run it from the connection's *source* repo). | no |
@@ -476,6 +476,48 @@ replacement, so use the printed removal command if the stale link should be
 removed. Connections stored in another repository and pointing inbound cannot
 be discovered locally; inspect those source repositories separately.
 
+### C. Annotate / mark a batch of segments
+
+covmap labels are ref-local status metadata — *not* part of segment
+identity — so relabelling is cheap and safe to do freely, even on linked
+segments. Common labels: `unknown` (default for fresh segments),
+`ignored`, `reviewed`, `mapped`.
+
+```
+# label every Increment-related segment as 'reviewed'
+covmap grep -l Increment | while read h; do
+  covmap label "main:$h" reviewed
+done
+```
+
+Relabeling changes only the covering row; the segment's hash (its content
+identity) is unchanged, the object store is untouched, and every
+connection endpoint — by hash or by name — keeps resolving.
+
+### D. Triage a `covmap status` paste
+
+`covmap status` lines you may see, and what they mean:
+
+```
+covering main: segments=7 lines=29
+  drift: 1 file(s) edited, 0 file(s) missing/binary
+    edited: spec/widget.md
+connections:
+  widget_links: main -> impl:main : 2 links, 1 broken
+```
+
+- `drift: clean` — every covered file's bytes still match the
+  recorded segments.
+- `drift: N file(s) edited` — N files have been modified since their
+  segments were recorded. The following `edited:` lines name them. Use
+  `recut` (or `recut --remap <C>` if boundaries moved) to refresh. Likewise,
+  `missing/binary:` lines name paths that cannot be checked as text.
+- `<conn>: <source-C> -> <peer>:<target-C> : N links, M broken` — relink
+  or `prune` if `M > 0`. Same-repository targets display `(self-map)`.
+- `unavailable: peer '<alias>' is not bound` — source-side inspection remains
+  valid, but the target is unchecked. Run `covmap peer bind <alias> <path>`
+  before mutation, HTML target rendering, or full `fsck`.
+
 ### E. Absorb boundary drift with diff-remap
 
 When an edit **adds or removes lines** so that segment boundaries move
@@ -528,149 +570,88 @@ chain: **name** keeps the link alive → **diff-remap** re-fits
 surviving boundaries → **fingerprint** proposes a relocation for the
 rest.
 
-### C. Annotate / mark a batch of segments
+### F. Work a covering or connection as a worklist (iterators)
 
-covmap labels are ref-local status metadata — *not* part of segment
-identity — so relabelling is cheap and safe to do freely, even on linked
-segments. Common labels: `unknown` (default for fresh segments),
-`ignored`, `reviewed`, `mapped`.
+Use an **iterator** for repetitive work that must be complete and resumable.
+A covering iterator creates one task per selected segment. The cursor, task
+states, and verdicts live in
+`.covmap/iterators/<name>`, so `current` restores the exact task after a crash
+or context compaction.
 
-```
-# label every Increment-related segment as 'reviewed'
-covmap grep -l Increment | while read h; do
-  covmap label "main:$h" reviewed
-done
-```
-
-Relabeling changes only the covering row; the segment's hash (its content
-identity) is unchanged, the object store is untouched, and every
-connection endpoint — by hash or by name — keeps resolving.
-
-### D. Triage a `covmap status` paste
-
-`covmap status` lines you may see, and what they mean:
-
-```
-covering main: segments=7 lines=29
-  drift: 1 file(s) edited, 0 file(s) missing/binary
-    edited: spec/widget.md
-connections:
-  widget_links: main -> impl:main : 2 links, 1 broken
-```
-
-- `drift: clean` — every covered file's bytes still match the
-  recorded segments.
-- `drift: N file(s) edited` — N files have been modified since their
-  segments were recorded. The following `edited:` lines name them. Use
-  `recut` (or `recut --remap <C>` if boundaries moved) to refresh. Likewise,
-  `missing/binary:` lines name paths that cannot be checked as text.
-- `<conn>: <source-C> -> <peer>:<target-C> : N links, M broken` — relink
-  or `prune` if `M > 0`. Same-repository targets display `(self-map)`.
-- `unavailable: peer '<alias>' is not bound` — source-side inspection remains
-  valid, but the target is unchecked. Run `covmap peer bind <alias> <path>`
-  before mutation, HTML target rendering, or full `fsck`.
-
-### F. Work a covering as a worklist (iterators)
-
-When you have a covering and a *per-segment job* to do across all of it —
-audit every segment, port each chunk, write a test for each uncovered
-piece — don't hold the plan in your context and hope you don't drift. An
-**iterator** freezes the covering into an ordered, stateful worklist on
-disk: each segment becomes a **task** you pull one at a time, work, and
-mark `done` or `skipped`. The cursor and per-task state live in
-`.covmap/iterators/<name>`, so after a compaction or crash `covmap iter
-<name> current` re-establishes exactly where you were. This is why it
-matters for you specifically: the plan is durable and resumable, not
-context-window-bound.
-
-An iterator is a **snapshot**: `new` records the segments at freeze time,
-so later edits to the files or covering don't change the enumeration.
-Iterator creation ensures every frozen task object is cached; retaining those
-objects append-only keeps each task's content recoverable with
-`covmap cat-segment <hash>` (or `iter ... peek --content`) even if the
-covering is later edited or deleted. It never mutates segments, coverings, or
-connections. On an empty cache, `iter new` reads each selected source file once
-and reconstructs only entries whose bytes reproduce their recorded hashes. If
-a selected entry has drifted, it refuses to create the iterator and prints the
-restore-and-hydrate recovery rather than freezing an unretrievable task.
-
-**Setup — freeze the covering:**
-
-```sh
-covmap iter sweep new main --order file        # every segment, reading order
-covmap iter backfill new main --label unknown  # only the not-yet-refined segments
-```
-
-`--order` is `file` (path, then line) or `label` (group a concern);
-`--label <l>` narrows the frozen set to one label — ideal for a backfill.
-
-**The canonical loop** — `next` hands you one task; you resolve it before
-asking for the next. Keep the loop body comment-free: an interactive
-**zsh** does not treat `#` as a comment, so a pasted `# ...` line becomes a
-command and the task never gets resolved (the loop then spins). Do the work
-between `next` and `done`:
+**Covering iterator:**
 
 ```sh
 covmap iter sweep new main --order file
+covmap iter backfill new main --label unknown
+```
+
+Covering orders are `file` and `label`. `--label` narrows the snapshot to one
+label. Creation retains every selected segment object. It fails without
+publishing a partial iterator if recorded bytes are unavailable.
+
+Run the canonical loop:
+
+```sh
 until covmap iter sweep finished; do
-  covmap iter sweep next              # advance + read the task's frozen bytes
+  covmap iter sweep next
   covmap iter sweep done -m "verdict" -m "validation performed"
 done
 ```
 
-Between `next` and `done`, work on the current task: `next` already handed you
-its frozen bytes (or fetch them any time with `covmap iter sweep current` /
-`covmap cat-segment <hash>`), edit code, run tests — whatever the job is. Use
-`covmap iter sweep skip -m "why"` instead of `done` to pass on a task
-deliberately. If you are auditing a *connection*, `covmap show <C>:@name`
-adds its resolved links to that content.
+Each segment task prints one handle, label, and location. `next` and `current`
+render its retained content by default. Use `--no-content` for metadata only.
+Address a task with one `@name` or hash prefix:
 
-Each `next` / `current` / `peek` prints one parseable line per task:
-
-```
-<@name|hash>	<label>	<file>:<a>..<b>
+```sh
+covmap iter sweep choose @segment
+covmap iter sweep rewind @segment
 ```
 
-`next` and `current` include the same numbered content block as `show` by
-default. Add `--no-content` when a script needs only the task row, or
-`--content-plain` for raw frozen bytes. `peek` stays compact unless
-`--content` or `--content-plain` is explicit.
+**Connection iterator:**
 
-**The enumeration guarantee — why you can't lose a task:**
+```sh
+covmap iter mapping-review new connection spec_to_impl --order source
+```
 
-- `next` advances to the **first pending task in the frozen order**
-  (globally, not just after the cursor), so nothing is stepped over.
-- `next` is **refused while the current task is still pending** — you must
-  resolve it (`done` = worked it, `skip` = deliberately passed) before
-  advancing. To pass on a task, `skip` it, then `next`.
-- `choose <addr>` is the deliberate jump: it moves the cursor (even onto a
-  pending task) but leaves every task's state alone, so a later `next`
-  comes back to anything still pending. Jumping can't break completeness.
-- `finished` is true **only** when no pending task remains (all `done` or
-  `skipped`) — the loop condition above.
+A connection iterator creates one task per link. Orders are `source` and
+`target`; `--label` is not accepted. Each task freezes both endpoint snapshots
+and the link rationale. External target objects are copied into the local
+(source) object store. Creation succeeds only if every link resolves and every
+endpoint object is available.
 
-**Other verbs:** `peek` (list **all pending tasks** in order without
-advancing — the set you can `choose` among, including the active one;
-`peek --content` also dumps their bytes, `peek --all` lists the whole
-worklist tagged with each task's state), `choose <addr>` (jump the cursor
-to a task by `@name` or hash prefix — pick one you saw in `peek`), `status`
-(`23/40 resolved (20 done, 3 skipped) — active <handle>`, or `— finished`
-when nothing is pending — the fraction counts resolved = done+skipped, so
-it hits total exactly when the sweep is done), `rewind [<addr>]` (reset a
-`done`/`skipped` task back to `pending`). Remove the iterator with
-`covmap rm iterator <I>`; this never touches the covering. This is playground
-task T8. There is at most one
-active task at a time (a single cursor), which is why `status` names it
-rather than counting it.
+A link task uses the same loop and state verbs. It renders both retained
+bodies without consulting the live connection or peer. Addressed verbs require
+the source and target pair:
 
-The repeatable `-m`/`--message` note on `done`/`skip` is the task's verdict;
-values become blank-line-separated paragraphs. Each resolution *replaces* the
-note, so re-resolving a task without `-m` clears any earlier note
-(`done -m "verified"` then `skip` leaves no stale "verified").
+```sh
+covmap iter mapping-review choose @requirement @implementation
+covmap iter mapping-review rewind @requirement @implementation
+```
 
-Iterators are **not** for tracking drift — a frozen task never goes
-"stale" (its content is pinned by hash). Drift is a property of the
-covering; repair it with `recut` / `recut --remap` (workflows B, E).
+**Common guarantees:**
+
+`next` is refused while the current task remains pending. Use `skip -m "why"`
+for a deliberate pass. `finished` succeeds only when every task is `done` or
+`skipped`. `choose` moves only the cursor. `rewind` resets a resolved task to
+pending. `next` returns to the first pending task in frozen order globally,
+not merely after the cursor, so a `choose` jump cannot strand earlier work.
+
+`peek` lists pending tasks. `peek --all` lists the entire worklist in frozen
+order, including `done` and `skipped` tasks. Each row includes state and task
+note; link-task rows also include the escaped rationale. Explicit
+`peek --content` and `--content-plain` render frozen bodies.
+
+The repeatable `-m`/`--message` on `done` and `skip` is the task verdict. It is
+separate from a connection link's frozen rationale. Each resolution replaces
+the verdict; resolving without `-m` clears it.
+
+Bare `covmap iter` lists each source as `covering <C>` or `connection <K>`.
+Remove local work state with `covmap rm iterator <I>`; this never changes the
+source. Playground T8 covers segment tasks. T14 covers link tasks and
+continued review after peer removal.
+
+Iterators do not track drift. Frozen content never becomes stale. Repair the
+live covering with `recut` or `recut --remap`.
 
 ### G. Remove a covering safely
 
