@@ -118,11 +118,20 @@ concrete workflow needs it (e.g. composing a docs→code map with a
 code→test map to derive docs→test).
 
 ## req12 — Quantitative measures
-covmap shall report covering metrics (cardinality, line count,
-granularity), connection coverage (source and target totality), and resolved
-connection degree (maximum in/out degree plus bounded non-trivial fan-in and
-fan-out hubs). Coverage shall count concrete covering occurrences, so distinct
-named occurrences with equal content count separately. Degree shall instead be
+covmap shall report covering metrics (file count, cardinality, line count,
+granularity). Status covering summaries shall use `files:N, segments:N`.
+Connection summaries in `status` and `show <K>` shall report the number of stored
+links as `links:N` and, on separate source/target rows, `files:N, segments:N, linked:N`:
+distinct covered files, covering cardinality, and concrete segment occurrences
+participating in links. File count measures declared scope; every included
+file is covered in full. Segments and linked are the coverage denominator
+and numerator, without a fraction or a completion claim.
+Distinct named occurrences with equal content count
+separately; repeated endpoints resolving to one occurrence count once.
+Participation requires only that side's endpoint to resolve, even if the
+other endpoint is broken or unchecked. Link integrity is reported separately.
+covmap shall also report resolved connection degree (maximum in/out degree
+plus bounded non-trivial fan-in and fan-out hubs). Degree shall be
 keyed by resolved segment identity rather than stored endpoint spelling:
 covering entries with the same content hash form one operational node and one
 hub row. Links with either endpoint broken shall not contribute.
@@ -243,8 +252,9 @@ connections (status, show, ls, grep, diff, and a static HTML browser).
 Inspection output shall resolve link endpoints to their covering, label,
 and location — not leave them as bare hashes — and `status` shall report
 the path of each edited or unreadable covered file plus per-connection
-source/target coverage (req12), so a reader sees a mapping's integrity,
-completeness, and relations without hand-joining separate outputs.
+source/target `files:N, segments:N, linked:N` counts (req12), so a reader sees a mapping's
+integrity, segment participation, and relations without hand-joining separate
+outputs.
 Focused `show` views of a single segment or link shall include recorded
 content by default, and spatial views of an explicitly selected file or line
 range shall include the selected source segments' recorded content in file

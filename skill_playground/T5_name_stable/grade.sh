@@ -38,10 +38,10 @@ check "the link references @login-contract" bash -c "
 # After the in-place edit + recut, the covering must be clean and the
 # link must NOT be broken -- the whole point of name-stable links.
 check "drift is clean (segment was recut)" bash -c "
-  cd spec && \"$COVMAP_BIN\" status | grep -q 'drift: clean'
+  cd spec && \"$COVMAP_BIN\" status | grep 'drift: clean' >/dev/null
 "
 check "auth_links has 0 broken links"   bash -c "
-  cd spec && \"$COVMAP_BIN\" status | grep -qE 'auth_links: .*: 1 links, 0 broken'
+  cd spec && \"$COVMAP_BIN\" status | grep -E '^  auth_links  .*  links:1, 0 broken$' >/dev/null
 "
 check "no broken links from fsck"       bash -c "
   [[ -z \"\$( ( cd spec && \"$COVMAP_BIN\" fsck --broken-links ) )\" ]]

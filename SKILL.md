@@ -139,7 +139,7 @@ are unique.
 | `covmap cover [<C>]` | Add a whole-file `unknown` segment for every selected file not yet covered. **Idempotent and additive — never overwrites refined segments.** Read unmatched-include and policy-drift warnings. | yes |
 | `covmap rm covering <C>` / `connection <K>` / `link <K> <A> <B>` / `iterator <I>` / `peer <alias>` | Remove exactly one typed entity. Existing dependency, retention, endpoint-resolution, and stale-report behavior is preserved. | **yes** |
 | `covmap hydrate [<C>]` | Verify live source against covering hashes and atomically recreate missing cache objects; omitted `<C>` means every covering. | **yes** |
-| `covmap status [<C>]` | Per-covering summary + drift + per-connection broken count and source/target **coverage** of concrete segment occurrences. | **yes** |
+| `covmap status [<C>]` | Per-covering `files:N, segments:N` + drift + per-connection link and broken counts, with source/target `files:N, segments:N, linked:N` rows. | **yes** |
 | `covmap ls [-l] [<C>] [<region> ...] [--label <l>] [--linked\|--unlinked]` | List segments of `C`, optionally narrowed to the union of several file/range **regions** and intersected with a label or locally discoverable outgoing/incoming link status. | yes |
 | `covmap show <addr> [--content\|--content-plain\|--no-content] [--all]` | Print a segment, covering, connection, **region** (`<C>:<file>[:a..b]`), or single link (`<K> <A> <B>`). Focused segment/link and file/range views include numbered content by default; a link shows both endpoints, while a region shows each selected source segment with its mapped image. `--no-content` selects compact metadata/relationships, and `--content-plain` selects raw bytes. The **label lens** (`--label <l> [<C>]`) and covering/connection summaries stay compact by default. Partial-line numbered views mark measured omitted columns with `.`; an unmeasurable trailing remainder is reported separately as `REST-OF-LINE-UNKNOWN`. `--all` is connection-summary only. | yes |
 | `covmap grep [-l] [-c <C>] <pattern>` | Segments whose label or content matches. | yes |
@@ -366,7 +366,12 @@ To understand one region of a mapping, do not dump whole coverings and grep.
 Drill down in ≤3 calls, ending on a self-sufficient view:
 
 1. **Orient** — `covmap status` shows the coverings, connections, and each
-   connection's coverage (how much is mapped).
+   connection's source/target `files:N, segments:N, linked:N` counts on separate
+   rows. `files` counts distinct covered files, each covered in full; `segments` is
+   covering cardinality; `linked` counts concrete segment occurrences
+   participating in links. Participation can include a segment whose other
+   link endpoint is broken or unchecked. These counts do not establish
+   completeness. `covmap show <K>` uses the same counts on separate side rows.
 2. **Narrow** — `covmap ls -l <C> <region>...` lists the union of several
    files or `file:a..b` ranges in covering order, without duplicates
    (`--unlinked` finds locally discoverable gaps; `--label` intersects it).
@@ -499,11 +504,13 @@ connection endpoint — by hash or by name — keeps resolving.
 `covmap status` lines you may see, and what they mean:
 
 ```
-covering main: segments=7 lines=29
+covering main: files:2, segments:7
   drift: 1 file(s) edited, 0 file(s) missing/binary
     edited: spec/widget.md
 connections:
-  widget_links: main -> impl:main : 2 links, 1 broken
+  widget_links  main -> impl:main  links:2, 1 broken
+    source: files:2, segments:7, linked:2
+    target: files:1, segments:1, linked:1
 ```
 
 - `drift: clean` — every covered file's bytes still match the
@@ -512,7 +519,7 @@ connections:
   segments were recorded. The following `edited:` lines name them. Use
   `recut` (or `recut --remap <C>` if boundaries moved) to refresh. Likewise,
   `missing/binary:` lines name paths that cannot be checked as text.
-- `<conn>: <source-C> -> <peer>:<target-C> : N links, M broken` — relink
+- `links:N, M broken` on a connection row — relink
   or `prune` if `M > 0`. Same-repository targets display `(self-map)`.
 - `unavailable: peer '<alias>' is not bound` — source-side inspection remains
   valid, but the target is unchecked. Run `covmap peer bind <alias> <path>`

@@ -24,10 +24,13 @@ inverse, composition, and union
 cardinality, granularity, and entropy
 @req12	@coverage
 # note 1
-source and target connection coverage
+source and target coverage components: covering cardinality and participating occurrences
 @req12	@degree
 # note 1
 resolved content-hash degree, bounded hubs, and one row per node
+@req12	@inspection
+# note 1
+status and connection show present file scope and participation as files:N, segments:N, linked:N
 @req13	@diff_remap
 # note 1
 deterministic boundary remapping
@@ -87,10 +90,10 @@ multi-cut composes position and object primitives into one atomic ref transition
 same-repository connection lifecycle
 @req20	@coverage
 # note 1
-coverage surfaced during inspection
+source and target segment participation counts during inspection
 @req20	@inspection
 # note 1
-resolved inspection, wrapped connection notes, self-map presentation, and visualization
+named counts, edited/unreadable paths, resolved inspection, wrapped connection notes, self-map presentation, and visualization
 @req21	@iterator_interface
 # note 1
 iterator command surface

@@ -146,7 +146,7 @@ covmap show main:queue.md
 ```
 
 ```
-covering main: segments=2 lines=20
+covering main: files:2, segments:2
   drift: clean
 238857a21a1ee053	unknown	errors.md:1..4	4	-
 c7da83ee193093c5	unknown	queue.md:1..16	16	-
@@ -171,6 +171,11 @@ region main queue.md · 1 segment(s)
 15 |
 16 | `size()` returns the number of queued tasks, always within capacity.
 ```
+
+`files:2` counts the two covered files, each covered in full. Splitting or
+merging their segments changes `segments` while keeping `files` unchanged.
+Connection summaries later add `linked`, the number of participating
+segments on each side.
 
 `status` summarizes the covering and its drift. `ls -l` gives one compact row
 per segment: hash, label, location (`file:a..b`), line count, and name (`-`
@@ -412,8 +417,9 @@ only its connection ref:
 ```sh
 covmap connect main main local_preview   # source covering, target covering, name
 covmap show local_preview
-# connection local_preview   main -> main (self-map)
-#   0 links · source 0/7 segments · target 0/7 segments
+# local_preview  main -> main (self-map)  links:0
+#   source: files:2, segments:7, linked:0
+#   target: files:2, segments:7, linked:0
 #   degree max-out 0, max-in 0
 covmap rm connection local_preview
 # removed connection 'local_preview': 0 link(s) from main -> main (self-map)
@@ -465,13 +471,20 @@ covmap status
 whole-file segment. The diff therefore demonstrates a useful fact: coverings
 can partition the same selected sources differently. `fsck: ok` confirms every
 covering is a valid partition and every connection endpoint resolves.
-`status` shows the connection's **coverage**: how much of each side is mapped.
+`status` shows each side's covering cardinality (`segments`) and concrete
+segment occurrences participating in links (`linked`). These counts describe
+participation, without treating the other segments as missing work.
+Participation requires only that side's endpoint to resolve, so `linked` may
+include a segment whose other link endpoint is broken or unchecked. The link
+total and broken-endpoint count remain separate.
 
 ```
-covering main: segments=7 lines=21
+covering main: files:2, segments:7
   drift: clean
 connections:
-  queue_links: main -> impl:main : 3 links, 0 broken · coverage source 3/7, target 1/1
+  queue_links  main -> impl:main  links:3, 0 broken
+    source: files:2, segments:7, linked:3
+    target: files:1, segments:1, linked:1
 ```
 
 ## 10b. Bounded drill-down: understand a region
@@ -831,7 +844,9 @@ covmap status
 ```
   drift: 1 file(s) edited, 0 file(s) missing/binary
     edited: queue.md
-  queue_links: main -> …/main : 3 links, 0 broken
+  queue_links  main -> impl:main  links:3, 0 broken
+    source: files:2, segments:7, linked:3
+    target: files:1, segments:1, linked:1
 ```
 
 Note the connection is **already 0 broken**: the link is by

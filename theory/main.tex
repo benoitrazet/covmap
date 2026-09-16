@@ -490,7 +490,7 @@ to $\log_2 N_\Cov$ (one segment per line). Coverings with equal-length
 segments maximize entropy at fixed cardinality. It is a defined measure
 of a covering, but \texttt{covmap} does not surface it in any command
 output (it is not actionable on its own); \texttt{status} reports
-cardinality and line count.
+covered-file count $|F(\Cov)|$ and cardinality.
 
 \subsection{Edit stability and drift}
 
@@ -982,17 +982,24 @@ read-only unless hydration is requested explicitly.
 
 \begin{itemize}[leftmargin=2em,itemsep=2pt]
 \item \texttt{covmap status [$C$]}\\
-      One-line summary per covering: cardinality and line count. A drift
+      One-line summary per covering: \texttt{files:N, segments:N}, the
+      covered-file count $|F(\Cov)|$ and cardinality. File count measures
+      declared scope, independent of segment subdivision. A drift
       line reports the number of files whose bytes have changed since
       their segments were recorded and names each edited or unreadable
       path. Per connection: link count, broken count, and source/target
-      coverage (Definition~\ref{def:coverage}).
+      \texttt{files:N, segments:N, linked:N} on separate side rows: covered-file
+      count, covering cardinality, and concrete occurrences participating in links.
+      The latter two are the denominator and numerator of
+      coverage (Definition~\ref{def:coverage}). Participation on either side
+      depends only on that side's endpoint resolving, not the other endpoint.
 \item \texttt{covmap show <addr>
       [--content|--content-plain|--no-content] [--all]}\\
       Print the segment, covering, connection, \emph{region}
       ($C$:file[:a..b]), or single link at \texttt{<addr>}; a segment or
       link shows its resolved links, a region/label its image. \texttt{--label
-      $\ell$} runs the label lens. A connection view reports resolved degree
+      $\ell$} runs the label lens. A connection view reports the same named
+      counts for each side, followed by resolved degree
       maxima and bounded non-trivial hubs (Definition~\ref{def:degree});
       \texttt{--all} expands its link list, with link notes on wrapped lines
       below their resolved endpoint pair, and is invalid on every other

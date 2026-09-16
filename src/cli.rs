@@ -89,7 +89,7 @@ const COMMANDS: &[CommandSpec] = &[
     CommandSpec { name: "cover", usage: "[<covering>]", summary: "add selected missing files", detail: "", run: cmd_cover, plumbing: false },
     CommandSpec { name: "rm", usage: "covering <C> | connection <K> | link <K> <A> <B> | iterator <I> | peer <alias>", summary: "delete exactly one identified entity", detail: "", run: cmd_rm, plumbing: false },
     CommandSpec { name: "hydrate", usage: "[<covering>]", summary: "reconstruct missing live objects", detail: "", run: cmd_hydrate, plumbing: false },
-    CommandSpec { name: "status", usage: "[<covering>]", summary: "report cardinality, lines, drift, and broken links", detail: "", run: inspect::cmd_status, plumbing: false },
+    CommandSpec { name: "status", usage: "[<covering>]", summary: "report files, segments, drift, and connection participation/integrity", detail: "", run: inspect::cmd_status, plumbing: false },
     CommandSpec { name: "show", usage: "<addr> [--content|--content-plain|--no-content] [--all]", summary: "inspect a segment, covering, region, link, or connection", detail: "  focused segments, file/range regions, and links include numbered content by default\n  --no-content selects compact metadata/relationships; --all is connection-summary only", run: inspect::cmd_show, plumbing: false },
     CommandSpec { name: "ls", usage: "[-l] [<covering>] [<region> ...] [--label <l>] [--linked|--unlinked]", summary: "list segments, optionally narrowed to regions", detail: "", run: inspect::cmd_ls, plumbing: false },
     CommandSpec { name: "grep", usage: "[-l] [-c <C>] <pattern>", summary: "list segments whose label or content matches", detail: "", run: inspect::cmd_grep, plumbing: false },

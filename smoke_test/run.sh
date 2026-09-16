@@ -130,7 +130,7 @@ rm -rf "$WORK/spec/.covmap/objects"/*
 [[ $(find "$WORK/spec/.covmap/objects" -type f | wc -l | tr -d ' ') == "2" ]] \
   || { echo "  FAIL: ls did not opportunistically warm live objects"; exit 1; }
 rm -rf "$WORK/spec/.covmap/objects"/*
-( cd "$WORK/spec" && "$COVMAP_BIN" status | grep -qF "drift: clean" )
+( cd "$WORK/spec" && "$COVMAP_BIN" status | grep -F "drift: clean" >/dev/null )
 [[ $(find "$WORK/spec/.covmap/objects" -type f | wc -l | tr -d ' ') == "2" ]] \
   || { echo "  FAIL: status did not opportunistically warm live objects"; exit 1; }
 rm -rf "$WORK/spec/.covmap/objects"/*
@@ -138,7 +138,7 @@ rm -rf "$WORK/spec/.covmap/objects"/*
 # A regular file at the cache path makes nested publication fail portably.
 mv "$WORK/spec/.covmap/objects" "$WORK/spec/.covmap/objects.available"
 : > "$WORK/spec/.covmap/objects"
-( cd "$WORK/spec" && "$COVMAP_BIN" status | grep -qF "drift: clean" )
+( cd "$WORK/spec" && "$COVMAP_BIN" status | grep -F "drift: clean" >/dev/null )
 [[ -f "$WORK/spec/.covmap/objects" ]] \
   || { echo "  FAIL: best-effort warming replaced the unavailable cache"; exit 1; }
 rm "$WORK/spec/.covmap/objects"
@@ -158,6 +158,9 @@ rm -rf "$WORK/spec/.covmap/objects"/*
 [[ $(find "$WORK/spec/.covmap/objects" -type f | wc -l | tr -d ' ') == "2" ]] \
   || { echo "  FAIL: hydrate did not restore both live objects"; exit 1; }
 mv "$WORK/spec/errors.md" "$WORK/spec/errors.md.unavailable"
+MISSING_STATUS=$( cd "$WORK/spec" && "$COVMAP_BIN" status )
+printf '%s\n' "$MISSING_STATUS" | grep -qxF "    missing/binary: errors.md" \
+  || { echo "  FAIL: status did not name the unreadable file"; exit 1; }
 if MISSING_SOURCE_OUT=$( cd "$WORK/spec" && "$COVMAP_BIN" fsck 2>&1 ); then
   mv "$WORK/spec/errors.md.unavailable" "$WORK/spec/errors.md"
   echo "  FAIL: fsck accepted unavailable covered source backed by a valid cache"
@@ -319,6 +322,8 @@ FROZEN_WITHOUT_PEER=$( cd "$WORK/spec" && "$COVMAP_BIN" iter mapping_probe curre
 UNBOUND_STATUS=$( cd "$WORK/spec" && "$COVMAP_BIN" status )
 printf '%s\n' "$UNBOUND_STATUS" | grep -qF "unavailable: peer 'impl' is not bound"
 printf '%s\n' "$UNBOUND_STATUS" | grep -qF "0 source-broken, target unchecked"
+printf '%s\n' "$UNBOUND_STATUS" | grep -qxF "    source: files:2, segments:8, linked:2"
+printf '%s\n' "$UNBOUND_STATUS" | grep -qxF "    target: (covering unavailable)"
 UNBOUND_CONNECTION=$( cd "$WORK/spec" && "$COVMAP_BIN" show widget_links )
 UNBOUND_SEGMENT=$( cd "$WORK/spec" && "$COVMAP_BIN" show "main:$INC" )
 if ! UNBOUND_LINK=$( cd "$WORK/spec" \
@@ -326,7 +331,8 @@ if ! UNBOUND_LINK=$( cd "$WORK/spec" \
   echo "  FAIL: unavailable-target single-link inspection returned nonzero"
   exit 1
 fi
-printf '%s\n' "$UNBOUND_CONNECTION" | grep -qF "target unchecked"
+printf '%s\n' "$UNBOUND_CONNECTION" | grep -qxF "  source: files:2, segments:8, linked:2"
+printf '%s\n' "$UNBOUND_CONNECTION" | grep -qxF "  target: unchecked"
 printf '%s\n' "$UNBOUND_SEGMENT" | grep -qF "(unchecked)"
 printf '%s\n' "$UNBOUND_LINK" | grep -qF "target unchecked" \
   && printf '%s\n' "$UNBOUND_LINK" | grep -q -- '^--- content source main:' \
@@ -695,7 +701,7 @@ RESET_HASH=$( cd "$WORK/spec" && "$COVMAP_BIN" rev-parse main:widget.md:18 )
 
 STATUS_SELF=$( cd "$WORK/spec" && "$COVMAP_BIN" status )
 SHOW_SELF=$( cd "$WORK/spec" && "$COVMAP_BIN" show self_audit )
-printf '%s\n' "$STATUS_SELF" | grep -qF "self_audit: main -> main (self-map)" \
+printf '%s\n' "$STATUS_SELF" | grep -qF "  self_audit  main -> main (self-map)  links:0" \
   || { echo "  FAIL: status did not identify the same-repository connection"; exit 1; }
 printf '%s\n' "$SHOW_SELF" | grep -qF "main -> main (self-map)" \
   || { echo "  FAIL: show did not identify the same-repository connection"; exit 1; }
@@ -965,6 +971,99 @@ hr "render html for a specific connection (--connection selector)"
 grep -q "widget_links" "$WORK/spec/.covmap/widget_links.html" \
   && echo "  OK  connection-scoped report names the connection" \
   || { echo "  FAIL: connection missing from --connection report"; exit 1; }
+
+hr "named counts preserve occurrence, integrity, and unavailable-side semantics"
+(
+  mkdir -p "$WORK/counts"
+  cd "$WORK/counts"
+  "$COVMAP_BIN" init >/dev/null
+  printf 'same\nsame\nunused\n' > left.txt
+  printf 'target\nspare\n' > right.txt
+  printf '/left.txt\n' > .covmap/include
+  "$COVMAP_BIN" cover >/dev/null
+  "$COVMAP_BIN" status | grep -xF 'covering main: files:1, segments:1' >/dev/null
+  "$COVMAP_BIN" split main:left.txt 2 3 >/dev/null
+  "$COVMAP_BIN" status | grep -xF 'covering main: files:1, segments:3' >/dev/null
+  "$COVMAP_BIN" name main:left.txt:1 first >/dev/null
+  "$COVMAP_BIN" name main:left.txt:2 second >/dev/null
+  "$COVMAP_BIN" name main:left.txt:3 third >/dev/null
+  "$COVMAP_BIN" label main:@second ignored >/dev/null
+  printf '/right.txt\n' > .covmap/include
+  "$COVMAP_BIN" cover target >/dev/null
+  "$COVMAP_BIN" split target:right.txt 2 >/dev/null
+  "$COVMAP_BIN" name target:right.txt:1 hub >/dev/null
+  "$COVMAP_BIN" name target:right.txt:2 spare >/dev/null
+  "$COVMAP_BIN" connect main target count_map >/dev/null
+  SAME=$("$COVMAP_BIN" rev-parse main:@first)
+  HUB=$("$COVMAP_BIN" rev-parse target:@hub)
+
+  # Check the complete status block and show prefix through the actual CLI.
+  check_counts() {
+    local links="$1" integrity="$2" source="$3" target="$4"
+    local shown_target="${5:-$4}" status_output show_output expected
+    status_output=$("$COVMAP_BIN" status)
+    expected=$(printf '  count_map  main -> target (self-map)  links:%s, %s\n    source: %s\n    target: %s' "$links" "$integrity" "$source" "$target")
+    [[ $(printf '%s\n' "$status_output" | grep -A2 '^  count_map ') == "$expected" ]] \
+      || { printf 'FAIL: expected %s\n%s\n' "$expected" "$status_output"; exit 1; }
+    expected=$(printf 'count_map  main -> target (self-map)  links:%s\n  source: %s\n  target: %s' "$links" "$source" "$shown_target")
+    for expansion in bounded all; do
+      if [[ "$expansion" == all ]]; then
+        show_output=$("$COVMAP_BIN" show count_map --all)
+      else
+        show_output=$("$COVMAP_BIN" show count_map)
+      fi
+      [[ $(printf '%s\n' "$show_output" | head -n 3) == "$expected" ]] \
+        || { printf 'FAIL: expected %s\n%s\n' "$expected" "$show_output"; exit 1; }
+      if printf '%s\n' "$show_output" | grep -qE 'coverage|[0-9]+/[0-9]+'; then
+        echo "FAIL: show retained a coverage fraction"
+        exit 1
+      fi
+    done
+  }
+
+  # Available, nonempty coverings with no links still display both zeros.
+  check_counts 0 "0 broken" "files:1, segments:3, linked:0" "files:1, segments:2, linked:0"
+  "$COVMAP_BIN" link count_map @first @hub >/dev/null
+  "$COVMAP_BIN" link count_map @second "$HUB" >/dev/null
+  # link canonicalizes named endpoints; seed a valid stored hash alias directly
+  # to exercise inspection of refs containing both spellings.
+  printf '%s\t@hub\n' "$SAME" >> .covmap/connections/count_map
+  # Hash/name aliases count once; equal-content named occurrences count separately.
+  # Labels (including unknown and ignored) do not select participating segments.
+  check_counts 3 "0 broken" "files:1, segments:3, linked:2" "files:1, segments:2, linked:1"
+  "$COVMAP_BIN" fsck >/dev/null
+
+  "$COVMAP_BIN" link count_map @third @spare >/dev/null
+  "$COVMAP_BIN" name main:@third - >/dev/null
+  check_counts 4 "1 broken" "files:1, segments:3, linked:2" "files:1, segments:2, linked:2"
+  "$COVMAP_BIN" name main:left.txt:3 third >/dev/null
+  "$COVMAP_BIN" name target:@spare - >/dev/null
+  check_counts 4 "1 broken" "files:1, segments:3, linked:3" "files:1, segments:2, linked:1"
+  "$COVMAP_BIN" name main:@third - >/dev/null
+  # One link now has two broken endpoints; integrity still counts both.
+  check_counts 4 "2 broken" "files:1, segments:3, linked:2" "files:1, segments:2, linked:1"
+
+  # Empty refs are available coverings; neither side is unknown.
+  : > .covmap/coverings/empty
+  "$COVMAP_BIN" connect empty empty empty_map >/dev/null
+  EMPTY_STATUS=$("$COVMAP_BIN" status)
+  printf '%s\n' "$EMPTY_STATUS" | grep -qxF 'covering empty: files:0, segments:0'
+  [[ $(printf '%s\n' "$EMPTY_STATUS" | grep -A2 '^  empty_map ') == $'  empty_map  empty -> empty (self-map)  links:0, 0 broken\n    source: files:0, segments:0, linked:0\n    target: files:0, segments:0, linked:0' ]] \
+    || { echo "FAIL: empty status counts differ"; exit 1; }
+  EMPTY_SHOW=$("$COVMAP_BIN" show empty_map)
+  [[ "$EMPTY_SHOW" == $'empty_map  empty -> empty (self-map)  links:0\n  source: files:0, segments:0, linked:0\n  target: files:0, segments:0, linked:0\n  degree max-out 0, max-in 0' ]] \
+    || { echo "FAIL: empty show counts differ"; exit 1; }
+
+  # A missing target ref keeps source counts, with caller-specific diagnostics.
+  mv .covmap/coverings/target target.saved
+  check_counts 4 "1 source-broken, target unchecked" "files:1, segments:3, linked:2" "(covering unavailable)" unchecked
+  mv target.saved .covmap/coverings/target
+  mv .covmap/coverings/main main.saved
+  if "$COVMAP_BIN" status >/dev/null 2>&1 || "$COVMAP_BIN" show count_map >/dev/null 2>&1; then
+    echo "FAIL: unavailable source covering no longer fails"
+    exit 1
+  fi
+)
 
 echo
 echo "SMOKE TEST OK — artifacts under: $WORK"

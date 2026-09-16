@@ -40,7 +40,7 @@
    the unchanged regions — automatically following the upstream
    insertion. Names (hence the `api_links` links) are preserved.
 3. Run `covmap status` and `covmap fsck`: the covering is a clean
-   partition again, and `api_links: main -> <target> : 2 links, 0 broken`.
+   partition again, with `links:2, 0 broken` on the `api_links` row.
 
 ## Why this matters
 
@@ -53,7 +53,7 @@ regions of the file (the common, localized case).
 ## Success criteria (graded)
 
 - `covmap status` shows `drift: clean` and
-  `api_links: main -> <target> : 2 links, 0 broken`.
+  `links:2, 0 broken` on the `api_links` row.
 - `covmap fsck` passes with no broken links.
 - The `@read-ep` segment's content is exactly the Read section after the
   shift (it followed the insertion rather than staying at the old lines).

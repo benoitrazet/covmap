@@ -52,8 +52,9 @@ pattern (req23): understanding one **region** of a mapping takes a short,
 bounded sequence of commands (orient → narrow → understand) whose final step
 resolves the relation fully, so no follow-up lookup is forced. Listing
 commands print one condensed line per item; a command naming one item prints
-everything about it. Realized by `status` coverage, region/label selectors,
-and **resolved link** output; see also the **HTML report / Compare view**.
+everything about it. Realized by `status` segment participation counts,
+region/label selectors, and **resolved link** output; see also the
+**HTML report / Compare view**.
 
 **Cardinality** **[T][S]** — `|C|`, the number of segments in a covering.
 A complexity measure reported by `status`.
@@ -104,10 +105,19 @@ refinement. Its **granularity** is near 0. Sub-concept of **cover**.
 concrete segment occurrences that appear in at least one link of a connection.
 Distinct named occurrences with equal content count separately. A connection
 is *source-total* when its source coverage is 1.
+`status` and connection `show` summaries present the components as
+`files:N, segments:N, linked:N`: distinct covered files, covering **cardinality**,
+and participating concrete segment occurrences.
+`linked` counts an occurrence when that side's endpoint
+resolves, even if the other endpoint is broken or unchecked; it can therefore
+include a segment with a **broken link**. These counts report participation,
+without claiming completeness.
 
 **Covered set** *(also: covered files)* **[T][R][S]** — the set `F` of
 files a covering declares responsibility for partitioning. A covering
 need not span the whole repository. On disk, the `# covered=` lines.
+Inspection reports its size as `files:N`, a scope count that stays unchanged
+when segments are split or merged. Every included file is covered in full.
 
 **Covering** **[T][R][S]** — a partition of each covered file into
 disjoint, complete, contiguous, file-confined segments. The basic unit

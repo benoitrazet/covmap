@@ -56,6 +56,7 @@ number is an identifier, not a priority.
 | [0015](0015-covering-removal.md) | covering-removal | Landed | Add `rm` for covering refs: connections block deletion, while self-contained iterators warn and remain usable. |
 | [0016](0016-uniform-removal.md) | uniform-removal | Landed | Generalize `rm` into one typed deletion command for coverings, connections, links, iterators, and peer bindings. |
 | [0017](0017-connection-iterators.md) | connection-iterators | Landed | Freeze a connection into a resumable worklist with one two-sided task per link. |
+| [0018](0018-unknown-aware-coverage.md) | unknown-aware-coverage | Landed | Align covering summaries with `files:N, segments:N` and connection participation with `linked:N`, preserving existing calculations. |
 
 ## Writing a cip
 

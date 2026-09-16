@@ -422,12 +422,12 @@ fn render_list_view(
                 i % 2,
                 status,
                 esc(&e.file),
-                &e.hash,
+                e.hash,
                 esc(&tip_json(e, &links)),
                 esc(&heading_for(e)),
                 status,
                 status,
-                &e.hash,
+                e.hash,
                 esc(&e.loc()),
                 e.b - e.a + 1,
                 label_html(label),
@@ -474,7 +474,7 @@ fn links_block(links: &[OutgoingLink]) -> String {
         s.push_str(&format!(
             "<code class=\"{}\">{}</code> in <code>{}</code>",
             cls,
-            &l.target_hash,
+            l.target_hash,
             esc(&format!(
                 "{}:{}",
                 short_repo_name(&l.target_peer),
@@ -555,7 +555,7 @@ fn render_source_view(
                 inline,
                 i % 2,
                 status,
-                &e.hash,
+                e.hash,
                 esc(fname),
                 esc(&tip_json(e, &links))
             ));
@@ -635,7 +635,7 @@ fn render_target_view(
                     inline,
                     i % 2,
                     target_id,
-                    &e.hash
+                    e.hash
                 ));
                 s.push_str(&numbered_content(e, &content));
                 if !inc.is_empty() {
@@ -653,10 +653,10 @@ fn render_target_view(
                              <span class=\"tgt-to-cmp\" title=\"show this link in Compare\" \
                                    data-a-hash=\"{}\" data-b-id=\"{}\">⇄</span>",
                             cls,
-                            &l.source_hash,
-                            &l.source_hash,
+                            l.source_hash,
+                            l.source_hash,
                             esc(&l.conn_name),
-                            &l.source_hash,
+                            l.source_hash,
                             target_id
                         ));
                         if !l.note.is_empty() {
@@ -755,7 +755,7 @@ fn render_compare_view(
                     inline,
                     i % 2,
                     status,
-                    &e.hash,
+                    e.hash,
                     esc(&link_targets.join(" ")),
                     esc(&tip_json(e, &links))
                 ));
@@ -820,7 +820,7 @@ fn render_compare_view(
                     i % 2,
                     status,
                     target_id,
-                    &e.hash,
+                    e.hash,
                     esc(&back_hashes.join(" ")),
                     esc(&back_tip_json(
                         e,
@@ -932,7 +932,7 @@ fn cmp_file_item(
 
 fn tip_json(e: &CoveringEntry, links: &[OutgoingLink]) -> String {
     let mut s = String::from("{");
-    s.push_str(&format!("\"hash\":\"{}\",", &e.hash));
+    s.push_str(&format!("\"hash\":\"{}\",", e.hash));
     s.push_str(&format!("\"loc\":\"{}\",", json_escape(&e.loc())));
     s.push_str(&format!("\"label\":\"{}\",", json_escape(&e.label)));
     if let Some(m) = &e.message {
@@ -956,7 +956,7 @@ fn tip_json(e: &CoveringEntry, links: &[OutgoingLink]) -> String {
             json_escape(&l.conn_name),
             json_escape(&l.target_peer),
             json_escape(&l.target_covering),
-            &l.target_hash,
+            l.target_hash,
             l.target_id.as_deref().unwrap_or(""),
             json_escape(&l.note),
             l.src_resolved && l.tgt_resolved
@@ -977,7 +977,7 @@ fn back_tip_json(
     target_id: &str,
 ) -> String {
     let mut s = String::from("{\"dir\":\"back\",");
-    s.push_str(&format!("\"hash\":\"{}\",", &e.hash));
+    s.push_str(&format!("\"hash\":\"{}\",", e.hash));
     s.push_str(&format!("\"loc\":\"{}\",", json_escape(&e.loc())));
     s.push_str(&format!("\"label\":\"{}\",", json_escape(&e.label)));
     s.push_str(&format!("\"target_id\":\"{}\",", json_escape(target_id)));
@@ -997,7 +997,7 @@ fn back_tip_json(
         s.push_str(&format!(
             "{{\"conn\":\"{}\",\"source_hash\":\"{}\",\"source_loc\":\"{}\",\"source_label\":\"{}\",\"source_file\":\"{}\",\"note\":\"{}\",\"resolved\":{}}}",
             json_escape(&l.conn_name),
-            &l.source_hash,
+            l.source_hash,
             json_escape(&src_loc),
             json_escape(&src_label),
             json_escape(&src_file),

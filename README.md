@@ -132,7 +132,7 @@ cd spec/
 covmap init
 covmap cover                          # one whole-file `unknown` segment per file
 covmap status
-# covering main: segments=1 lines=42
+# covering main: files:1, segments:1
 #   drift: clean
 
 # 2. Refine: atomically split spec.md into Intro (lines 1-9) and Body
@@ -162,17 +162,29 @@ covmap link spec_to_impl @body <impl_hash> -m "fn body"
 # 5. Edit spec.md's Body. Status reports drift, but the link is intact —
 #    it references @body, not the (now-changed) content hash.
 covmap status
-# covering main: segments=2 lines=42
+# covering main: files:1, segments:2
 #   drift: 1 file(s) edited, 0 file(s) missing/binary
 #     edited: spec.md
 # connections:
-#   spec_to_impl: main -> impl:main : 1 links, 0 broken · coverage source 1/2, target 1/1
+#   spec_to_impl  main -> impl:main  links:1, 0 broken
+#     source: files:1, segments:2, linked:1
+#     target: files:1, segments:1, linked:1
 
 # 6. Refresh the changed segment in place. Because the link is by @name,
 #    it follows the new content automatically — no relinking needed.
 covmap recut main:@body               # recompute hash from disk bytes
 covmap fsck                           # fsck: ok
 ```
+
+Covering summaries in `status` use `files:N, segments:N`: distinct covered
+files and covering cardinality. Every included file is covered in full;
+the file count measures scope and is unchanged by splitting or merging segments.
+Connection summaries in `status` and `show <K>` use `files:N, segments:N, linked:N`
+on separate rows for each side, adding concrete segment occurrences
+participating in links. Each occurrence counts once when that side's endpoint
+resolves, even if the other endpoint is broken or unchecked. These counts
+report participation without claiming completeness; link integrity is
+reported separately.
 
 ## Commands
 
@@ -184,7 +196,7 @@ Run `covmap help` for the full reference. Top-level porcelain:
 | `cover [<C>]` | Add one whole-file `unknown` segment per selected uncovered file; warn about unmatched includes and existing files outside current policy. |
 | `rm covering <C>` / `connection <K>` / `link <K> <A> <B>` / `iterator <I>` / `peer <alias>` | Remove exactly one typed entity. Existing dependency, retention, endpoint-resolution, and stale-report behavior is preserved. |
 | `hydrate [<C>]` | Reconstruct missing live cache objects from source that matches the covering hash. |
-| `status [<C>]` | Cardinality, lines, drift, broken links, per-connection coverage. |
+| `status [<C>]` | Covered files, cardinality, drift, link integrity, and per-connection source/target `files:N, segments:N, linked:N` counts. |
 | `ls [-l] [<C>] [<region> ...] [--label <l>] [--linked\|--unlinked]` | List segments, optionally narrowed to the union of several file/range regions and intersected with a label or link status. |
 | `show <addr> [--content\|--content-plain\|--no-content] [--all]` | Print a segment, covering, connection, region (`<C>:<file>[:a..b]`), or link — with links resolved to `label loc`. Focused segment/link and file/range views include numbered content by default; links show both endpoints, while regions show selected source content only. `--no-content` selects compact metadata/relationships and `--content-plain` selects raw bytes. Label lenses and covering/connection summaries remain compact. Partial-line numbered views mark measured omitted columns with `.`; if drift or missing source prevents measuring the remainder, a separate `REST-OF-LINE-UNKNOWN` diagnostic follows the recorded line. `--all` is connection-summary only. |
 | `grep [-l] [-c <C>] <pat>` | Segments whose label or content matches. |
