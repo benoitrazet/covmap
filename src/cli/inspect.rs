@@ -1477,38 +1477,6 @@ pub(super) fn cmd_grep(args: &[String]) -> io::Result<u8> {
     Ok(0)
 }
 
-// ---- diff -----------------------------------------------------------------
-
-pub(super) fn cmd_diff(args: &[String]) -> io::Result<u8> {
-    if args.len() < 2 {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "diff <covering1> <covering2>",
-        ));
-    }
-    let repo = current_repo()?;
-    let c1 = resolve_covering(&repo, &args[0])?;
-    let c2 = resolve_covering(&repo, &args[1])?;
-    let h1 = covering::hashes(&c1);
-    let h2 = covering::hashes(&c2);
-    for h in h1.difference(&h2) {
-        if let Some(e) = covering::entry_by_hash(&c1, h) {
-            println!("- {}\t{}\t{}", h, e.loc(), e.label);
-        }
-    }
-    for h in h2.difference(&h1) {
-        if let Some(e) = covering::entry_by_hash(&c2, h) {
-            println!("+ {}\t{}\t{}", h, e.loc(), e.label);
-        }
-    }
-    for h in h1.intersection(&h2) {
-        if let Some(e) = covering::entry_by_hash(&c1, h) {
-            println!("= {}\t{}\t{}", h, e.loc(), e.label);
-        }
-    }
-    Ok(0)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

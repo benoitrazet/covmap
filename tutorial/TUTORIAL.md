@@ -454,22 +454,22 @@ a broken far endpoint or a replacement collision, it emits no repair block;
 do not invent one. A fan-out rename still emits one block, with every safe
 replacement link before any stale-link removal.
 
-## 10. Inspect: show, grep, diff, fsck, status
+## 10. Inspect: show, grep, ls, fsck, status
 
 ```sh
 covmap show queue_links     # connection metadata + links
 covmap grep capacity        # segments whose label or content matches
 covmap cover alt            # create alt now, using the repository include
 covmap status alt           # verify that the new covering exists
-covmap diff main alt        # only-in-main (-) / only-in-alt (+) / shared (=)
+covmap ls alt               # inspect its whole-file segments
 covmap fsck                 # verify policy, partitions, and endpoints
 covmap status
 ```
 
 `cover alt` creates a new covering. It uses the same repository include as
 `main`, but it has not been refined: `queue.md` and `errors.md` each remain one
-whole-file segment. The diff therefore demonstrates a useful fact: coverings
-can partition the same selected sources differently. `fsck: ok` confirms every
+whole-file segment, as `ls alt` shows. Later steps use this covering for a
+filtered iterator and covering removal. `fsck: ok` confirms every
 covering is a valid partition and every connection endpoint resolves.
 `status` shows each side's covering cardinality (`segments`) and concrete
 segment occurrences participating in links (`linked`). These counts describe
@@ -1007,7 +1007,7 @@ or the first available covering if HEAD is absent).
 | names (segments) | 7 |
 | annotate (segment message) | 8 |
 | connect / link / addressing / rename repair / typed removal | 9 |
-| show / grep / diff / fsck | 10 |
+| show / grep / ls / fsck | 10 |
 | iterator: sweep a covering; review a connection link by link | 11 |
 | drift: recut (named link survives) | 12 |
 | drift: diff-remap | 13 |

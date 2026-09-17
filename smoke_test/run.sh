@@ -389,6 +389,22 @@ fi
 hr "review surfaces: region union, resolved degree, wrapped notes, stable plumbing"
 SHOW_HELP=$( "$COVMAP_BIN" show --help )
 TOP_HELP=$( "$COVMAP_BIN" help 2>&1 )
+if printf '%s\n' "$TOP_HELP" | grep -qE '^[[:space:]]+diff([[:space:]]|$)'; then
+  echo "  FAIL: top-level help still advertises diff"
+  exit 1
+fi
+for invocation in "diff" "diff main main" "diff --help" "help diff"; do
+  read -r -a command_args <<< "$invocation"
+  if REMOVED_DIFF_OUT=$( cd "$WORK/spec" && "$COVMAP_BIN" "${command_args[@]}" 2>&1 ); then
+    echo "  FAIL: removed command accepted: $invocation"
+    exit 1
+  else
+    REMOVED_DIFF_STATUS=$?
+  fi
+  [[ "$REMOVED_DIFF_STATUS" == "2" ]] \
+    && printf '%s\n' "$REMOVED_DIFF_OUT" | grep -qxF "unknown command: diff" \
+    || { echo "  FAIL: expected unknown-command error for: $invocation"; exit 1; }
+done
 printf '%s\n' "$SHOW_HELP" | grep -qF "segment, covering, region, link, or connection" \
   && printf '%s\n' "$TOP_HELP" | grep -qF "segment, covering, region, link, or connection" \
   || { echo "  FAIL: focused and top-level show help disagree"; exit 1; }

@@ -200,7 +200,6 @@ Run `covmap help` for the full reference. Top-level porcelain:
 | `ls [-l] [<C>] [<region> ...] [--label <l>] [--linked\|--unlinked]` | List segments, optionally narrowed to the union of several file/range regions and intersected with a label or link status. |
 | `show <addr> [--content\|--content-plain\|--no-content] [--all]` | Print a segment, covering, connection, region (`<C>:<file>[:a..b]`), or link — with links resolved to `label loc`. Focused segment/link and file/range views include numbered content by default; links show both endpoints, while regions show selected source content only. `--no-content` selects compact metadata/relationships and `--content-plain` selects raw bytes. Label lenses and covering/connection summaries remain compact. Partial-line numbered views mark measured omitted columns with `.`; if drift or missing source prevents measuring the remainder, a separate `REST-OF-LINE-UNKNOWN` diagnostic follows the recorded line. `--all` is connection-summary only. |
 | `grep [-l] [-c <C>] <pat>` | Segments whose label or content matches. |
-| `diff <C1> <C2>` | Added / removed / shared segments. |
 | `label <C>:<addr> <label>` | Relabel the addressed segment occurrence (ref-local; hash unchanged). |
 | `name <C>:<h\|@name> <name\|->` | Set, rename, or clear a segment's name. A rename lists exact local `@old` endpoints and emits a safe replacement-first repair when possible; it never rewrites connections implicitly. |
 | `annotate <C>:<addr> [-m <msg>]...` | Set/replace/clear a segment's free-form message (ref-local; not hashed). |

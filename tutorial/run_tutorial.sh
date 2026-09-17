@@ -333,16 +333,15 @@ assert "rename repair restored connection integrity" \
   bash -c "( cd '$WORK/spec' && '$COVMAP' fsck )"
 
 #############################################################################
-hr "10. inspect: show, grep, diff, fsck, status  (REQ15, REQ19, REQ20)"
+hr "10. inspect: show, grep, ls, fsck, status  (REQ15, REQ19, REQ20)"
 #############################################################################
 ( cd "$WORK/spec" && run show queue_links )
 ( cd "$WORK/spec" && run grep capacity )
-# diff two coverings: build a second whole-file covering `alt` and diff
-# it against the refined `main`. Shared segments print with `=`, segments
-# only in one side with `-` / `+`.
+# Inspect a second whole-file covering `alt`; later steps use it for
+# a filtered iterator and covering removal.
 ( cd "$WORK/spec" && run cover alt )
 ( cd "$WORK/spec" && run status alt )
-( cd "$WORK/spec" && run diff main alt )
+( cd "$WORK/spec" && run ls alt )
 assert "alt uses the repository include and covers both source files" \
   bash -c "
     out=\$(cd '$WORK/spec' && '$COVMAP' ls alt)

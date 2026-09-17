@@ -93,7 +93,6 @@ const COMMANDS: &[CommandSpec] = &[
     CommandSpec { name: "show", usage: "<addr> [--content|--content-plain|--no-content] [--all]", summary: "inspect a segment, covering, region, link, or connection", detail: "  focused segments, file/range regions, and links include numbered content by default\n  --no-content selects compact metadata/relationships; --all is connection-summary only", run: inspect::cmd_show, plumbing: false },
     CommandSpec { name: "ls", usage: "[-l] [<covering>] [<region> ...] [--label <l>] [--linked|--unlinked]", summary: "list segments, optionally narrowed to regions", detail: "", run: inspect::cmd_ls, plumbing: false },
     CommandSpec { name: "grep", usage: "[-l] [-c <C>] <pattern>", summary: "list segments whose label or content matches", detail: "", run: inspect::cmd_grep, plumbing: false },
-    CommandSpec { name: "diff", usage: "<C1> <C2>", summary: "list added, removed, and shared segments", detail: "", run: inspect::cmd_diff, plumbing: false },
     CommandSpec { name: "label", usage: "<C>:<addr> <label>", summary: "relabel the addressed segment", detail: "", run: cmd_label, plumbing: false },
     CommandSpec { name: "name", usage: "<C>:<h|@name> <name|->", summary: "set, rename, or clear (-) a segment name", detail: "", run: cmd_name, plumbing: false },
     CommandSpec { name: "annotate", usage: "<C>:<addr> [-m <msg>]... | -", summary: "set, replace, clear (-), or print a segment message", detail: "", run: cmd_annotate, plumbing: false },

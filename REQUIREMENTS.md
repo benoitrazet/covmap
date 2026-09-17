@@ -248,7 +248,7 @@ LF in note fields so every logical record occupies exactly one physical line.
 
 ## req20 — Inspection, search, and visualization
 covmap shall let users inspect, search, and visualize coverings and
-connections (status, show, ls, grep, diff, and a static HTML browser).
+connections (status, show, ls, grep, and a static HTML browser).
 Inspection output shall resolve link endpoints to their covering, label,
 and location — not leave them as bare hashes — and `status` shall report
 the path of each edited or unreadable covered file plus per-connection
