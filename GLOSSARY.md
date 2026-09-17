@@ -228,7 +228,9 @@ for a one-line-per-segment covering.
 address resolve against it.
 
 **HTML report / Compare view** **[R][S]** — the static browser produced
-by `covmap html`, with List, Source, Target, and Compare views. Compare
+by `covmap html`. `--covering C` renders a standalone covering in List/Source;
+`--connection K` renders that connection's source and target coverings, with
+Target and Compare views. The selectors are mutually exclusive. Compare
 shows the two coverings of a connection side by side for navigating
 segment ↔ segment; Source, Target, and Compare display every file line with
 its original 1-indexed line number.

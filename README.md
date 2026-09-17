@@ -213,7 +213,7 @@ Run `covmap help` for the full reference. Top-level porcelain:
 | `link <K> <A> <B> [-m <msg>]...` | Add a link with an optional multiline note; repeated values form paragraphs. Each endpoint accepts `@name`, a hash prefix, or `file:line[:col]`. A bare re-link preserves its note, while `-m ""` clears it. |
 | `prune <K>` | Drop links whose endpoints have left their coverings. |
 | `iter [<name> <verb> ...]` | Freeze a covering (`new <C>`) or connection (`new connection <K>`) into an ordered, resumable worklist. Connection tasks include both endpoints and their rationale. `done`/`skip` record task verdicts. Bare `iter` lists all. |
-| `html [-o <path>] [--covering <C>] [--connection <K>]` | Render a static HTML browser (one connection; auto-selected when only one exists). |
+| `html [-o <path>] [--covering <C> \| --connection <K>]` | Render a standalone covering or one connection with its source and target coverings. The selectors are mutually exclusive; using both fails before creating or replacing the report. With neither selector: no connections uses the default covering, one is auto-selected, and several require an explicit selector. |
 | `migrate [--recover-covering <legacy>]...` | Upgrade `.covmap/` formats 1 through 4 to format 5; optionally identify an unreferenced traversal-created legacy ref. |
 
 Plumbing commands (line-oriented, stable for scripts):

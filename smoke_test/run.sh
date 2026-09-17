@@ -399,6 +399,7 @@ printf '%s\n' "$LS_HELP" | grep -qF "list segments, optionally narrowed to regio
 HTML_HELP=$( "$COVMAP_BIN" html --help )
 printf '%s\n' "$HTML_HELP" | grep -qF "render a static HTML browser" \
   && printf '%s\n' "$HTML_HELP" | grep -qF "auto-selected if only one exists" \
+  && printf '%s\n' "$HTML_HELP" | grep -qF -- "--covering and --connection are mutually exclusive" \
   || { echo "  FAIL: focused html help omitted selection behavior"; exit 1; }
 ITER_HELP=$( "$COVMAP_BIN" iter --help )
 for expected in "new <C>" "new connection <K>" "next/current" "done/skip" "choose <addr>" "choose <source> <target>" "rewind [<addr>]" "status | finished" "covmap rm iterator <I>"; do
@@ -1063,6 +1064,109 @@ hr "named counts preserve occurrence, integrity, and unavailable-side semantics"
     echo "FAIL: unavailable source covering no longer fails"
     exit 1
   fi
+)
+
+hr "resolved link fields preserve duplicate occurrences on both sides"
+(
+  mkdir -p "$WORK/occurrence_fields"
+  cd "$WORK/occurrence_fields"
+  "$COVMAP_BIN" init >/dev/null
+  for side in a b; do
+    printf 'repeated\nrepeated\n' > "$side.txt"
+    printf '/%s.txt\n' "$side" > .covmap/include
+    "$COVMAP_BIN" cover "$side" >/dev/null
+    "$COVMAP_BIN" split "$side:$side.txt" 2 >/dev/null
+    "$COVMAP_BIN" name "$side:$side.txt:1" first >/dev/null
+    "$COVMAP_BIN" name "$side:$side.txt:2" second >/dev/null
+    "$COVMAP_BIN" label "$side:@first" "first-$side" >/dev/null
+    "$COVMAP_BIN" label "$side:@second" "second-$side" >/dev/null
+  done
+  "$COVMAP_BIN" connect a b map >/dev/null
+  "$COVMAP_BIN" link map @first @first -m "first link" >/dev/null
+  "$COVMAP_BIN" link map @second @second -m "second link" >/dev/null
+  RESOLVED=$("$COVMAP_BIN" ls-links --resolve map)
+  [[ "$RESOLVED" == $'first-a\ta.txt:1..1\tfirst-b\tb.txt:1..1\tfirst link\nsecond-a\ta.txt:2..2\tsecond-b\tb.txt:2..2\tsecond link' ]] \
+    || { printf 'FAIL: resolved link fields conflate occurrences\n%s\n' "$RESOLVED"; exit 1; }
+  RAW=$("$COVMAP_BIN" ls-links map)
+  [[ "$RAW" == $'@first\t@first\tfirst link\n@second\t@second\tsecond link' ]] \
+    || { echo "FAIL: raw link endpoints or notes changed"; exit 1; }
+  "$COVMAP_BIN" fsck >/dev/null
+
+  # Both selectors are invalid, even when the covering matches the connection.
+  # Check both argument orders and preserve absent/existing outputs on errors.
+  for covering in a b; do
+    for order in covering-first connection-first; do
+      if [[ "$order" == covering-first ]]; then
+        html_args=(--covering "$covering" --connection map)
+      else
+        html_args=(--connection map --covering "$covering")
+      fi
+      if ERROR=$("$COVMAP_BIN" html "${html_args[@]}" -o rejected/new.html 2>&1); then
+        echo "FAIL: combined HTML selectors succeeded"
+        exit 1
+      fi
+      [[ "$ERROR" == *"--covering and --connection are mutually exclusive"* && ! -e rejected ]] \
+        || { printf 'FAIL: combined selectors did not reject before output creation\n%s\n' "$ERROR"; exit 1; }
+      printf 'keep this report\n' > keep.html
+      if "$COVMAP_BIN" html "${html_args[@]}" -o keep.html >/dev/null 2>&1; then
+        echo "FAIL: combined HTML selectors overwrote an export"
+        exit 1
+      fi
+      [[ $(cat keep.html) == "keep this report" ]] \
+        || { echo "FAIL: combined HTML selectors changed an existing export"; exit 1; }
+    done
+  done
+  "$COVMAP_BIN" html --connection map -o selected.html >/dev/null
+  "$COVMAP_BIN" html -o automatic.html >/dev/null
+  cmp -s selected.html automatic.html \
+    || { echo "FAIL: single connection was not auto-selected"; exit 1; }
+  grep -F "second link" selected.html >/dev/null \
+    || { echo "FAIL: connection report omitted link notes"; exit 1; }
+
+  for covering in a b; do
+    "$COVMAP_BIN" html --covering "$covering" -o "$covering-standalone.html" >/dev/null
+    grep -F "0 connection(s)" "$covering-standalone.html" >/dev/null \
+      || { echo "FAIL: standalone report loaded a connection"; exit 1; }
+    if grep -F "second link" "$covering-standalone.html" >/dev/null; then
+      echo "FAIL: standalone report contains connection notes"
+      exit 1
+    fi
+  done
+  "$COVMAP_BIN" connect b a reverse >/dev/null
+  if ERROR=$("$COVMAP_BIN" html -o ambiguous.html 2>&1); then
+    echo "FAIL: ambiguous multi-connection HTML selection succeeded"
+    exit 1
+  fi
+  [[ "$ERROR" == *"2 connections exist; pass --connection <K>"* && ! -e ambiguous.html ]] \
+    || { echo "FAIL: ambiguous HTML selection did not fail before export"; exit 1; }
+  "$COVMAP_BIN" html --connection map -o multiple.html >/dev/null
+  cmp -s selected.html multiple.html \
+    || { echo "FAIL: unrelated connection changed the selected report"; exit 1; }
+
+  # Adding connections, malformed refs, or unavailable targets cannot affect
+  # explicit standalone reports. Neither can removing every connection.
+  for state in multiple malformed unavailable none; do
+    case "$state" in
+      malformed) printf 'malformed connection\n' > .covmap/connections/reverse ;;
+      unavailable) mv .covmap/coverings/b b.saved ;;
+      none) mv b.saved .covmap/coverings/b; rm .covmap/connections/map .covmap/connections/reverse ;;
+    esac
+    "$COVMAP_BIN" html --covering a -o standalone.html >/dev/null
+    cmp -s a-standalone.html standalone.html \
+      || { echo "FAIL: $state connections changed standalone output"; exit 1; }
+  done
+  printf 'a\n' > .covmap/HEAD
+  "$COVMAP_BIN" html -o default.html >/dev/null
+  cmp -s a-standalone.html default.html \
+    || { echo "FAIL: no-connection default did not use HEAD covering"; exit 1; }
+  for selector in --covering --connection; do
+    if "$COVMAP_BIN" html "$selector" absent -o rejected/new.html >/dev/null 2>&1; then
+      echo "FAIL: unknown HTML selection succeeded"
+      exit 1
+    fi
+    [[ ! -e rejected ]] || { echo "FAIL: unknown selection created output directory"; exit 1; }
+  done
+
 )
 
 echo

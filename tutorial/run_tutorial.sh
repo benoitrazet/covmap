@@ -672,6 +672,12 @@ hr "16. render the HTML report  (REQ20)"
 echo "  open: $WORK/spec/.covmap/report.html"
 assert "HTML source, target, and compare views include file line numbers" \
   bash -c "test \"\$(grep -o 'class=\\\"line-number\\\"' '$WORK/spec/.covmap/report.html' | wc -l | tr -d ' ')\" -ge 3"
+( cd "$WORK/spec" && run html --covering main -o .covmap/covering-report.html )
+assert "explicit covering exports no connections" \
+  grep -qF "0 connection(s)" "$WORK/spec/.covmap/covering-report.html"
+( cd "$WORK/spec" && run html --connection queue_links -o .covmap/connection-report.html )
+assert "explicit connection produces the same report as automatic selection" \
+  cmp -s "$WORK/spec/.covmap/report.html" "$WORK/spec/.covmap/connection-report.html"
 
 #############################################################################
 hr "Done"

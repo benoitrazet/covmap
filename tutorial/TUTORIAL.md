@@ -975,15 +975,24 @@ you came from, and a floating **↩ Back to Compare** button returns you to
 it. The Source and Target views also carry a `⇄` on each link that jumps
 into Compare and lands on the link directly.
 
-The report shows one connection at a time, so its Target / Compare views
-render a single coherent target covering. When exactly one connection
-exists it is selected automatically; with several, `covmap html` lists them
-and asks you to pick one with `--connection <K>`. To point the report at a
-specific map regardless of HEAD or your cwd, pass `--covering <C>` and/or
-`--connection <K>` — e.g. `covmap html --connection queue_links` fixes the
-source to that connection's source covering and renders its target side in
-the Target / Compare views. With no connections yet, the report still shows
-the List / Source views of HEAD's covering.
+Choose either a standalone covering or a connection:
+
+```sh
+covmap html --covering main -o .covmap/covering-report.html
+covmap html --connection queue_links -o .covmap/connection-report.html
+```
+
+`--covering main` shows that covering alone in List / Source, regardless of
+existing connections. `--connection queue_links` selects the connection's own
+source and target coverings, independently of HEAD, and enables Target /
+Compare navigation. Run the connection export from its source repository.
+The selectors are mutually exclusive: supplying both fails before creating
+or replacing the output, even when the covering matches the connection's source.
+
+With neither selector, `covmap html` selects the only connection automatically.
+With several connections, it lists them and requires an explicit selector.
+With no connections, it shows List / Source of the default covering (HEAD,
+or the first available covering if HEAD is absent).
 
 ---
 
