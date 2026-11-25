@@ -628,14 +628,6 @@ pub fn resolve_in_covering(c: &Covering, prefix: &str) -> io::Result<String> {
     }
 }
 
-pub fn hashes(c: &Covering) -> BTreeSet<String> {
-    c.entries.iter().map(|e| e.hash.clone()).collect()
-}
-
-pub fn entry_by_hash<'a>(c: &'a Covering, hash: &str) -> Option<&'a CoveringEntry> {
-    c.entries.iter().find(|e| e.hash == hash)
-}
-
 /// Replace an entry's label. The label is ref-local metadata and not a
 /// hash input, so this updates only the covering row: the segment's hash
 /// (its content identity) is unchanged, the object store is untouched, and

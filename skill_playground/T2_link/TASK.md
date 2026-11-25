@@ -28,7 +28,7 @@
    note should mention the corresponding Rust function. Give at least one
    link a second `-m` paragraph recording how you validated the mapping.
 4. Run `covmap status` from `spec/` and confirm `0 broken` and
-   `3 links`.
+   `links:3`.
 
 ## Success criteria (graded)
 

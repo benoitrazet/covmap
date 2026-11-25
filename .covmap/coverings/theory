@@ -12,7 +12,7 @@ b048ea2b5c2c678d	theory/main.tex	380	397	mapped	relation_image
 d3fa8bd8141af5da	theory/main.tex	398	409	mapped	coverage
 e25765ffe495baec	theory/main.tex	410	425	mapped	degree
 337ec8e9528a96d4	theory/main.tex	426	446	mapped	connection_algebra
-5ce62fbe6cfe7d9f	theory/main.tex	447	494	mapped	complexity
+d45900c963bd3b0d	theory/main.tex	447	494	mapped	complexity
 f0b6a789cceb23d5	theory/main.tex	495	559	mapped	drift
 8615d70a1df9415d	theory/main.tex	560	603	mapped	diff_remap
 01250f042455dc5a	theory/main.tex	604	637	mapped	fingerprint
@@ -21,7 +21,7 @@ f0b6a789cceb23d5	theory/main.tex	495	559	mapped	drift
 7f7bad6277d484ed	theory/main.tex	783	835	mapped	project_artifacts
 0198bdb7ce2d95de	theory/main.tex	836	860	mapped	addressing
 eb80859b974fcd76	theory/main.tex	861	951	mapped	refinement
-cc9667736b6d5381	theory/main.tex	952	1055	mapped	inspection
-d1ee698c51c41b13	theory/main.tex	1056	1126	mapped	iterator_interface
-88c14b880c13265d	theory/main.tex	1127	1146	mapped	plumbing
-5ec8e066d4891f95	theory/main.tex	1147	1176	mapped	discipline
+7c382534f58ed275	theory/main.tex	952	1060	mapped	inspection
+d1ee698c51c41b13	theory/main.tex	1061	1131	mapped	iterator_interface
+88c14b880c13265d	theory/main.tex	1132	1151	mapped	plumbing
+5ec8e066d4891f95	theory/main.tex	1152	1181	mapped	discipline

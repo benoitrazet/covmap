@@ -65,9 +65,19 @@ check "label lens remains compact by default" bash -c "
   cd spec && ! \"$COVMAP_BIN\" show --label auth main | grep -q '^--- content '
 "
 
-# (4) status surfaces coverage for the connection.
-check "status reports apimap coverage" bash -c "
-  cd spec && \"$COVMAP_BIN\" status | grep -q 'coverage'
+# (4) status surfaces cardinality and participation counts for each side.
+check "status reports apimap counts on separate side rows" bash -c "
+  out=\$(cd spec && \"$COVMAP_BIN\" status)
+  printf '%s\n' \"\$out\" | grep -qxF '  apimap  main -> impl:main  links:5, 0 broken' \
+    && printf '%s\n' \"\$out\" | grep -qxF '    source: files:2, segments:6, linked:5' \
+    && printf '%s\n' \"\$out\" | grep -qxF '    target: files:1, segments:5, linked:4'
+"
+check "show reports the same counts on separate side rows" bash -c "
+  cd spec
+  out=\$(\"$COVMAP_BIN\" show apimap)
+  printf '%s\n' \"\$out\" | grep -qxF 'apimap  main -> impl:main  links:5' \
+    && printf '%s\n' \"\$out\" | grep -qxF '  source: files:2, segments:6, linked:5' \
+    && printf '%s\n' \"\$out\" | grep -qxF '  target: files:1, segments:5, linked:4'
 "
 
 # (5) region view resolves the mapping for a file slice.

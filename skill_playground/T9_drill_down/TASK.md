@@ -34,7 +34,10 @@
 The point is to reach understanding in a *few bounded calls*, ending on a
 view that resolves the relation — not to dump whole coverings and grep.
 
-1. **Orient** (optional): `covmap status` shows `apimap` with its coverage.
+1. **Orient** (optional): `covmap status` shows `apimap` with
+   `source: files:2, segments:6, linked:5` and
+   `target: files:1, segments:5, linked:4` on separate rows.
+   These counts report participation, without treating the preambles as missing work.
 
 2. **Narrow the review to both relevant files** — one multi-region listing:
 

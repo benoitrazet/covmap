@@ -146,7 +146,7 @@ covmap show main:queue.md
 ```
 
 ```
-covering main: segments=2 lines=20
+covering main: files:2, segments:2
   drift: clean
 238857a21a1ee053	unknown	errors.md:1..4	4	-
 c7da83ee193093c5	unknown	queue.md:1..16	16	-
@@ -171,6 +171,11 @@ region main queue.md · 1 segment(s)
 15 |
 16 | `size()` returns the number of queued tasks, always within capacity.
 ```
+
+`files:2` counts the two covered files, each covered in full. Splitting or
+merging their segments changes `segments` while keeping `files` unchanged.
+Connection summaries later add `linked`, the number of participating
+segments on each side.
 
 `status` summarizes the covering and its drift. `ls -l` gives one compact row
 per segment: hash, label, location (`file:a..b`), line count, and name (`-`
@@ -412,8 +417,9 @@ only its connection ref:
 ```sh
 covmap connect main main local_preview   # source covering, target covering, name
 covmap show local_preview
-# connection local_preview   main -> main (self-map)
-#   0 links · source 0/7 segments · target 0/7 segments
+# local_preview  main -> main (self-map)  links:0
+#   source: files:2, segments:7, linked:0
+#   target: files:2, segments:7, linked:0
 #   degree max-out 0, max-in 0
 covmap rm connection local_preview
 # removed connection 'local_preview': 0 link(s) from main -> main (self-map)
@@ -448,30 +454,37 @@ a broken far endpoint or a replacement collision, it emits no repair block;
 do not invent one. A fan-out rename still emits one block, with every safe
 replacement link before any stale-link removal.
 
-## 10. Inspect: show, grep, diff, fsck, status
+## 10. Inspect: show, grep, ls, fsck, status
 
 ```sh
 covmap show queue_links     # connection metadata + links
 covmap grep capacity        # segments whose label or content matches
 covmap cover alt            # create alt now, using the repository include
 covmap status alt           # verify that the new covering exists
-covmap diff main alt        # only-in-main (-) / only-in-alt (+) / shared (=)
+covmap ls alt               # inspect its whole-file segments
 covmap fsck                 # verify policy, partitions, and endpoints
 covmap status
 ```
 
 `cover alt` creates a new covering. It uses the same repository include as
 `main`, but it has not been refined: `queue.md` and `errors.md` each remain one
-whole-file segment. The diff therefore demonstrates a useful fact: coverings
-can partition the same selected sources differently. `fsck: ok` confirms every
+whole-file segment, as `ls alt` shows. Later steps use this covering for a
+filtered iterator and covering removal. `fsck: ok` confirms every
 covering is a valid partition and every connection endpoint resolves.
-`status` shows the connection's **coverage**: how much of each side is mapped.
+`status` shows each side's covering cardinality (`segments`) and concrete
+segment occurrences participating in links (`linked`). These counts describe
+participation, without treating the other segments as missing work.
+Participation requires only that side's endpoint to resolve, so `linked` may
+include a segment whose other link endpoint is broken or unchecked. The link
+total and broken-endpoint count remain separate.
 
 ```
-covering main: segments=7 lines=21
+covering main: files:2, segments:7
   drift: clean
 connections:
-  queue_links: main -> impl:main : 3 links, 0 broken · coverage source 3/7, target 1/1
+  queue_links  main -> impl:main  links:3, 0 broken
+    source: files:2, segments:7, linked:3
+    target: files:1, segments:1, linked:1
 ```
 
 ## 10b. Bounded drill-down: understand a region
@@ -831,7 +844,9 @@ covmap status
 ```
   drift: 1 file(s) edited, 0 file(s) missing/binary
     edited: queue.md
-  queue_links: main -> …/main : 3 links, 0 broken
+  queue_links  main -> impl:main  links:3, 0 broken
+    source: files:2, segments:7, linked:3
+    target: files:1, segments:1, linked:1
 ```
 
 Note the connection is **already 0 broken**: the link is by
@@ -960,15 +975,24 @@ you came from, and a floating **↩ Back to Compare** button returns you to
 it. The Source and Target views also carry a `⇄` on each link that jumps
 into Compare and lands on the link directly.
 
-The report shows one connection at a time, so its Target / Compare views
-render a single coherent target covering. When exactly one connection
-exists it is selected automatically; with several, `covmap html` lists them
-and asks you to pick one with `--connection <K>`. To point the report at a
-specific map regardless of HEAD or your cwd, pass `--covering <C>` and/or
-`--connection <K>` — e.g. `covmap html --connection queue_links` fixes the
-source to that connection's source covering and renders its target side in
-the Target / Compare views. With no connections yet, the report still shows
-the List / Source views of HEAD's covering.
+Choose either a standalone covering or a connection:
+
+```sh
+covmap html --covering main -o .covmap/covering-report.html
+covmap html --connection queue_links -o .covmap/connection-report.html
+```
+
+`--covering main` shows that covering alone in List / Source, regardless of
+existing connections. `--connection queue_links` selects the connection's own
+source and target coverings, independently of HEAD, and enables Target /
+Compare navigation. Run the connection export from its source repository.
+The selectors are mutually exclusive: supplying both fails before creating
+or replacing the output, even when the covering matches the connection's source.
+
+With neither selector, `covmap html` selects the only connection automatically.
+With several connections, it lists them and requires an explicit selector.
+With no connections, it shows List / Source of the default covering (HEAD,
+or the first available covering if HEAD is absent).
 
 ---
 
@@ -983,7 +1007,7 @@ the List / Source views of HEAD's covering.
 | names (segments) | 7 |
 | annotate (segment message) | 8 |
 | connect / link / addressing / rename repair / typed removal | 9 |
-| show / grep / diff / fsck | 10 |
+| show / grep / ls / fsck | 10 |
 | iterator: sweep a covering; review a connection link by link | 11 |
 | drift: recut (named link survives) | 12 |
 | drift: diff-remap | 13 |

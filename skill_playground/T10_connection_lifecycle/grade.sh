@@ -29,7 +29,7 @@ check "old source name is absent" \
 check "link and note were preserved" \
   bash -c "[[ \"\$('$COVMAP_BIN' ls-links audit)\" == \$'@current-source\\t@target\\tsame-repo rationale' ]]"
 check "status identifies audit as a self-map" \
-  bash -c "'$COVMAP_BIN' status | grep -qF 'audit: main -> main (self-map)'"
+  bash -c "'$COVMAP_BIN' status | grep -F '  audit  main -> main (self-map)  links:1' >/dev/null"
 check "fsck passes" "$COVMAP_BIN" fsck
 
 echo

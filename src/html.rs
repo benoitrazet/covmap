@@ -13,23 +13,24 @@ use std::path::PathBuf;
 
 /// Render the static HTML report.
 ///
-/// `sel_covering` / `sel_connection`, when given, select what the report
-/// shows instead of defaulting to HEAD + every connection:
-/// - `sel_connection` limits the report to that one connection and, unless
-///   `sel_covering` overrides, fixes the source covering to the connection's
-///   own source covering — so pointing the report at a specific map does not
-///   depend on the current working directory or `.covmap/HEAD`.
-/// - `sel_covering` sets the source-side covering explicitly.
-///
-/// An unknown covering or connection name is an error.
+/// Select either a standalone covering or one connection with its own source
+/// and target coverings. The selectors are mutually exclusive; unknown names
+/// are errors. Without a selector, render the default covering alone.
+/// The CLI handles connection auto-selection before calling this function.
 pub fn render(
     repo: &Repo,
     sel_covering: Option<&str>,
     sel_connection: Option<&str>,
 ) -> io::Result<String> {
+    if sel_covering.is_some() && sel_connection.is_some() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "html: --covering and --connection are mutually exclusive",
+        ));
+    }
     let coverings = Covering::list(repo)?;
 
-    // Which connections to show: one selected connection, or all of them.
+    // A standalone report must not read or resolve any connections.
     let connections = match sel_connection {
         Some(k) => {
             if !repo.connections_dir().join(k).is_file() {
@@ -40,7 +41,7 @@ pub fn render(
             }
             vec![k.to_string()]
         }
-        None => Connection::list(repo)?,
+        None => Vec::new(),
     };
 
     // Choose the source-side covering. Precedence: --covering, else the
@@ -89,33 +90,32 @@ pub fn render(
         });
     }
 
-    // Build segment indices for the source covering.
-    // For each segment hash in the source covering, list outgoing links.
-    let mut outgoing: BTreeMap<String, Vec<OutgoingLink>> = BTreeMap::new();
+    // Resolve both sides to covering occurrences. Content hashes alone cannot
+    // distinguish separately named segments containing identical bytes.
+    let mut outgoing: BTreeMap<usize, Vec<OutgoingLink>> = BTreeMap::new();
     let mut incoming: BTreeMap<String, Vec<IncomingLink>> = BTreeMap::new();
-    // Incoming links are keyed by target occurrence rather than content
-    // hash. Distinct named segments may legitimately carry identical bytes.
     if let Some(src) = &src_cov {
         for cv in &conn_data {
+            if cv.k.source_covering != src.name {
+                continue;
+            }
             for p in &cv.k.links {
                 // Endpoints may be `@name` segment references or bare hashes.
-                // Resolve the source to its current content identity and the
-                // target to its concrete covering occurrence.
-                let a_hash = covering::endpoint_to_hash(src, &p.a);
+                let a_index = covering::endpoint_to_index(src, &p.a);
                 let b_entry = cv
                     .tgt_cov
                     .as_ref()
                     .and_then(|t| covering::endpoint_to_index(t, &p.b).map(|index| (t, index)));
                 let b_hash = b_entry.map(|(t, index)| t.entries[index].hash.clone());
-                let a_in = a_hash.is_some();
+                let a_in = a_index.is_some();
                 let b_in = b_hash.is_some();
-                let a_key = a_hash.unwrap_or_else(|| p.a.clone());
+                let a_hash = a_index
+                    .map(|index| src.entries[index].hash.clone())
+                    .unwrap_or_else(|| p.a.clone());
                 let b_key = b_hash.unwrap_or_else(|| p.b.clone());
                 let target_id = b_entry.map(|(_, index)| target_occurrence_id(cv, index));
-                outgoing
-                    .entry(a_key.clone())
-                    .or_default()
-                    .push(OutgoingLink {
+                if let Some(index) = a_index {
+                    outgoing.entry(index).or_default().push(OutgoingLink {
                         conn_name: cv.k.name.clone(),
                         target_peer: cv.k.target_peer.clone(),
                         target_covering: cv.k.target_covering.clone(),
@@ -125,10 +125,12 @@ pub fn render(
                         src_resolved: a_in,
                         tgt_resolved: b_in,
                     });
+                }
                 if let Some(target_id) = target_id {
                     incoming.entry(target_id).or_default().push(IncomingLink {
                         conn_name: cv.k.name.clone(),
-                        source_hash: a_key.clone(),
+                        source_hash: a_hash,
+                        source_index: a_index,
                         note: p.note.clone(),
                         src_resolved: a_in,
                     });
@@ -183,25 +185,17 @@ pub fn render(
     );
 
     // Build per-file groupings of source segments.
-    let by_file: BTreeMap<String, Vec<&CoveringEntry>> = match &src_cov {
-        Some(c) => {
-            let mut m: BTreeMap<String, Vec<&CoveringEntry>> = BTreeMap::new();
-            for e in &c.entries {
-                m.entry(e.file.clone()).or_default().push(e);
-            }
-            for v in m.values_mut() {
-                v.sort_by_key(|e| e.sort_key());
-            }
-            m
-        }
-        None => BTreeMap::new(),
-    };
+    let by_file = src_cov.as_ref().map(files_by_path).unwrap_or_default();
 
     // Sidebar: source-side file list + target-side file list.
     s.push_str("<main>\n<aside id=\"sidebar\"><div id=\"sidebar-source\">");
     s.push_str(&render_source_sidebar(&by_file, &outgoing));
     s.push_str("</div><div id=\"sidebar-target\" class=\"hidden\">");
-    s.push_str(&render_target_sidebar(&conn_data, &incoming));
+    s.push_str(&render_target_sidebar(
+        &conn_data,
+        &incoming,
+        "data-target-file",
+    ));
     s.push_str("</div></aside>\n");
 
     // Section: three views.
@@ -213,7 +207,7 @@ pub fn render(
     s.push_str(&render_source_view(repo, &by_file, &outgoing)?);
     s.push_str("</div>\n");
     s.push_str("<div id=\"view-target\" class=\"hidden\">");
-    s.push_str(&render_target_view(&conn_data, &incoming)?);
+    s.push_str(&render_target_view(&by_file, &conn_data, &incoming)?);
     s.push_str("</div>\n");
     s.push_str("<div id=\"view-compare\" class=\"hidden\">");
     s.push_str(&render_compare_view(
@@ -229,6 +223,30 @@ pub fn render(
 }
 
 // ----- helpers -------------------------------------------------------------
+
+type Files<'a> = BTreeMap<String, Vec<(usize, &'a CoveringEntry)>>;
+
+fn files_by_path(covering: &Covering) -> Files<'_> {
+    let mut files: Files<'_> = BTreeMap::new();
+    for (index, entry) in covering.entries.iter().enumerate() {
+        files
+            .entry(entry.file.clone())
+            .or_default()
+            .push((index, entry));
+    }
+    for entries in files.values_mut() {
+        entries.sort_by_key(|(_, entry)| entry.sort_key());
+    }
+    files
+}
+
+fn entries_by_index<'a>(files: &Files<'a>) -> BTreeMap<usize, &'a CoveringEntry> {
+    files
+        .values()
+        .flatten()
+        .map(|(index, entry)| (*index, *entry))
+        .collect()
+}
 
 struct ConnView {
     view_id: usize,
@@ -253,17 +271,35 @@ struct OutgoingLink {
 struct IncomingLink {
     conn_name: String,
     source_hash: String,
+    source_index: Option<usize>,
     note: String,
     src_resolved: bool,
+}
+
+fn source_occurrence_id(entry_index: usize) -> String {
+    format!("s{entry_index}")
 }
 
 fn target_occurrence_id(cv: &ConnView, entry_index: usize) -> String {
     format!("t{}-{entry_index}", cv.view_id)
 }
 
+fn cycle_eligible(e: &CoveringEntry, has_links: bool) -> bool {
+    has_links || (!e.label.is_empty() && e.label != crate::walk::DEFAULT_LABEL)
+}
+
+fn segments_button(total: usize) -> String {
+    format!(
+        "<button type=\"button\" class=\"cycle-segments\" \
+         aria-label=\"{total} segments: cycle through this file's labelled or linked segments, including broken links\" \
+         title=\"Cycle through labelled or linked segments (including broken links)\">\
+         {total} segments</button>"
+    )
+}
+
 /// Status for a source segment: linked / unlinked / broken.
-fn seg_status(outgoing: &BTreeMap<String, Vec<OutgoingLink>>, hash: &str) -> &'static str {
-    match outgoing.get(hash) {
+fn seg_status(outgoing: &BTreeMap<usize, Vec<OutgoingLink>>, index: usize) -> &'static str {
+    match outgoing.get(&index) {
         None => "unlinked",
         Some(v) => {
             if v.iter().any(|l| !l.src_resolved || !l.tgt_resolved) {
@@ -275,60 +311,102 @@ fn seg_status(outgoing: &BTreeMap<String, Vec<OutgoingLink>>, hash: &str) -> &'s
     }
 }
 
+fn incoming_status(links: &[IncomingLink]) -> &'static str {
+    if links.is_empty() {
+        "unlinked"
+    } else if links.iter().any(|link| !link.src_resolved) {
+        "broken"
+    } else {
+        "linked"
+    }
+}
+
+fn count_status(counts: &mut (usize, usize, usize), status: &str) {
+    match status {
+        "linked" => counts.0 += 1,
+        "broken" => counts.2 += 1,
+        _ => counts.1 += 1,
+    }
+}
+
 fn render_source_sidebar(
-    by_file: &BTreeMap<String, Vec<&CoveringEntry>>,
-    outgoing: &BTreeMap<String, Vec<OutgoingLink>>,
+    by_file: &Files<'_>,
+    outgoing: &BTreeMap<usize, Vec<OutgoingLink>>,
 ) -> String {
     let mut s = String::new();
     // total counts
     let mut totals = (0usize, 0usize, 0usize); // linked, unlinked, broken
     for entries in by_file.values() {
-        for e in entries {
-            match seg_status(outgoing, &e.hash) {
-                "linked" => totals.0 += 1,
-                "broken" => totals.2 += 1,
-                _ => totals.1 += 1,
-            }
+        for (entry_index, _) in entries {
+            count_status(&mut totals, seg_status(outgoing, *entry_index));
         }
     }
-    s.push_str(&file_sidebar_item("all files", "__all__", totals, true));
+    s.push_str(&file_sidebar_item(
+        "data-file",
+        "all files",
+        "__all__",
+        totals,
+        true,
+        None,
+    ));
     for (fname, entries) in by_file {
         let mut counts = (0usize, 0usize, 0usize);
-        for e in entries {
-            match seg_status(outgoing, &e.hash) {
-                "linked" => counts.0 += 1,
-                "broken" => counts.2 += 1,
-                _ => counts.1 += 1,
-            }
+        for (entry_index, _) in entries {
+            count_status(&mut counts, seg_status(outgoing, *entry_index));
         }
-        s.push_str(&file_sidebar_item(fname, fname, counts, false));
+        s.push_str(&file_sidebar_item(
+            "data-file",
+            fname,
+            fname,
+            counts,
+            false,
+            None,
+        ));
     }
     s
 }
 
-fn file_sidebar_item(name: &str, key: &str, counts: (usize, usize, usize), active: bool) -> String {
+// Shared by Source, Target, and both Compare file lists. The attribute is an
+// internal literal selecting the corresponding navigation handler.
+fn file_sidebar_item(
+    attribute: &str,
+    name: &str,
+    key: &str,
+    counts: (usize, usize, usize),
+    active: bool,
+    sub: Option<&str>,
+) -> String {
     let total = counts.0 + counts.1 + counts.2;
     let denom = total.max(1) as f64;
     let pct_l = (counts.0 as f64 / denom) * 100.0;
     let pct_u = (counts.1 as f64 / denom) * 100.0;
     let pct_b = (counts.2 as f64 / denom) * 100.0;
+    let sub_html = sub
+        .map(|text| format!("<div class=\"sub\">{}</div>", esc(text)))
+        .unwrap_or_default();
     format!(
-        "<div class=\"file{}\" data-file=\"{}\">\
+        "<div class=\"file{}\" {attribute}=\"{}\">\
            <div class=\"name\">{}</div>\
+           {}\
            <div class=\"bar\">\
              <span class=\"sw-linked\" style=\"width:{:.1}%\"></span>\
              <span class=\"sw-unlinked\" style=\"width:{:.1}%\"></span>\
              <span class=\"sw-broken\" style=\"width:{:.1}%\"></span>\
            </div>\
-           <div class=\"counts\">{} segments · {} linked · {} unlinked · {} broken</div>\
+           <div class=\"counts\">{} · {} linked · {} unlinked · {} broken</div>\
          </div>",
         if active { " active" } else { "" },
         esc(key),
         esc(name),
+        sub_html,
         pct_l,
         pct_u,
         pct_b,
-        total,
+        if attribute == "data-file" && key == "__all__" {
+            format!("{total} segments")
+        } else {
+            segments_button(total)
+        },
         counts.0,
         counts.1,
         counts.2
@@ -338,41 +416,44 @@ fn file_sidebar_item(name: &str, key: &str, counts: (usize, usize, usize), activ
 fn render_target_sidebar(
     conns: &[ConnView],
     incoming: &BTreeMap<String, Vec<IncomingLink>>,
+    attribute: &str,
 ) -> String {
     if conns.is_empty() {
-        return "<div class=\"file-empty\">No connections yet.</div>".to_string();
+        return "<div class=\"file-empty\">No connection selected for this report.</div>"
+            .to_string();
     }
     let mut s = String::new();
     // group target files by (repo, covering, file)
-    let mut groups: BTreeMap<(String, String, String), usize> = BTreeMap::new();
+    let mut groups: BTreeMap<(String, String, String), (usize, usize, usize)> = BTreeMap::new();
     for cv in conns {
         if let Some(tc) = &cv.tgt_cov {
-            let mut by_file: BTreeMap<String, usize> = BTreeMap::new();
             for (entry_index, e) in tc.entries.iter().enumerate() {
-                if incoming.contains_key(&target_occurrence_id(cv, entry_index)) {
-                    *by_file.entry(e.file.clone()).or_insert(0) += 1;
-                }
-            }
-            for (f, n) in by_file {
-                let key = (cv.k.target_peer.clone(), cv.k.target_covering.clone(), f);
-                *groups.entry(key).or_insert(0) += n;
+                let links = incoming
+                    .get(&target_occurrence_id(cv, entry_index))
+                    .map(Vec::as_slice)
+                    .unwrap_or_default();
+                let key = (
+                    cv.k.target_peer.clone(),
+                    cv.k.target_covering.clone(),
+                    e.file.clone(),
+                );
+                count_status(groups.entry(key).or_default(), incoming_status(links));
             }
         }
     }
     if groups.is_empty() {
-        return "<div class=\"file-empty\">No target files have incoming links.</div>".to_string();
+        return "<div class=\"file-empty\">No target files in this report.</div>".to_string();
     }
-    for ((repo, cov, file), n) in groups {
+    for ((repo, cov, file), counts) in groups {
         let key = format!("{}::{}::{}", repo, cov, file);
-        s.push_str(&format!(
-            "<div class=\"file\" data-target-file=\"{}\">\
-               <div class=\"name\">{}</div>\
-               <div class=\"counts\">{} · {} incoming link(s)</div>\
-             </div>",
-            esc(&key),
-            esc(&file),
-            esc(&format!("{} / {}", short_repo_name(&repo), cov)),
-            n
+        let sub = format!("{} / {}", short_repo_name(&repo), cov);
+        s.push_str(&file_sidebar_item(
+            attribute,
+            &file,
+            &key,
+            counts,
+            false,
+            Some(&sub),
         ));
     }
     s
@@ -387,19 +468,16 @@ fn short_repo_name(p: &str) -> String {
 
 // ----- list view ----------------------------------------------------------
 
-fn render_list_view(
-    by_file: &BTreeMap<String, Vec<&CoveringEntry>>,
-    outgoing: &BTreeMap<String, Vec<OutgoingLink>>,
-) -> String {
+fn render_list_view(by_file: &Files<'_>, outgoing: &BTreeMap<usize, Vec<OutgoingLink>>) -> String {
     let mut s = String::new();
     if by_file.is_empty() {
         s.push_str("<div class=\"empty\">No source covering yet. Run `covmap cover`.</div>");
         return s;
     }
     for entries in by_file.values() {
-        for (i, e) in entries.iter().enumerate() {
-            let status = seg_status(outgoing, &e.hash);
-            let links = outgoing.get(&e.hash).cloned().unwrap_or_default();
+        for (i, (entry_index, e)) in entries.iter().enumerate() {
+            let status = seg_status(outgoing, *entry_index);
+            let links = outgoing.get(entry_index).cloned().unwrap_or_default();
             let label = if e.label.is_empty() {
                 "&middot;"
             } else {
@@ -413,7 +491,7 @@ fn render_list_view(
             };
             s.push_str(&format!(
                 "<div class=\"segment clickable status-{} zebra-{}\" data-status=\"{}\" \
-                       data-file=\"{}\" data-hash=\"{}\" data-tip='{}'>\
+                       data-file=\"{}\" data-segid=\"{}\" data-tip='{}'>\
                    <h3>{} <span class=\"badge {}\">{}</span></h3>\
                    <div class=\"meta\"><code>{}</code> · {} · {} lines · label {}</div>\
                    {}{}\
@@ -422,12 +500,12 @@ fn render_list_view(
                 i % 2,
                 status,
                 esc(&e.file),
-                &e.hash,
-                esc(&tip_json(e, &links)),
+                source_occurrence_id(*entry_index),
+                esc(&tip_json(e, &links, *entry_index)),
                 esc(&heading_for(e)),
                 status,
                 status,
-                &e.hash,
+                e.hash,
                 esc(&e.loc()),
                 e.b - e.a + 1,
                 label_html(label),
@@ -474,7 +552,7 @@ fn links_block(links: &[OutgoingLink]) -> String {
         s.push_str(&format!(
             "<code class=\"{}\">{}</code> in <code>{}</code>",
             cls,
-            &l.target_hash,
+            l.target_hash,
             esc(&format!(
                 "{}:{}",
                 short_repo_name(&l.target_peer),
@@ -528,8 +606,8 @@ fn numbered_content(e: &CoveringEntry, content: &str) -> String {
 
 fn render_source_view(
     repo: &Repo,
-    by_file: &BTreeMap<String, Vec<&CoveringEntry>>,
-    outgoing: &BTreeMap<String, Vec<OutgoingLink>>,
+    by_file: &Files<'_>,
+    outgoing: &BTreeMap<usize, Vec<OutgoingLink>>,
 ) -> io::Result<String> {
     let mut s = String::new();
     if by_file.is_empty() {
@@ -542,22 +620,23 @@ fn render_source_view(
             esc(fname),
             esc(fname)
         ));
-        for (i, e) in entries.iter().enumerate() {
+        for (i, (entry_index, e)) in entries.iter().enumerate() {
             let content =
                 cache::read_live_content(repo, e).unwrap_or_else(|_| String::from("(missing)\n"));
-            let status = seg_status(outgoing, &e.hash);
-            let links = outgoing.get(&e.hash).cloned().unwrap_or_default();
+            let status = seg_status(outgoing, *entry_index);
+            let links = outgoing.get(entry_index).cloned().unwrap_or_default();
             let inline = if e.is_line_aligned() { "" } else { " inline" };
             s.push_str(&format!(
                 "<span class=\"src-seg status-{}{} zebra-{}\" data-status=\"{}\" \
-                       data-segid=\"{}\" data-file=\"{}\" data-tip='{}'>",
+                       data-segid=\"{}\" data-file=\"{}\" data-cycle=\"{}\" data-tip='{}'>",
                 status,
                 inline,
                 i % 2,
                 status,
-                &e.hash,
+                source_occurrence_id(*entry_index),
                 esc(fname),
-                esc(&tip_json(e, &links))
+                cycle_eligible(e, !links.is_empty()),
+                esc(&tip_json(e, &links, *entry_index))
             ));
             s.push_str(&numbered_content(e, &content));
             s.push_str("</span>");
@@ -570,39 +649,25 @@ fn render_source_view(
 // ----- target view --------------------------------------------------------
 
 fn render_target_view(
+    source_files: &Files<'_>,
     conns: &[ConnView],
     incoming: &BTreeMap<String, Vec<IncomingLink>>,
 ) -> io::Result<String> {
     let mut s = String::new();
     if conns.is_empty() {
-        s.push_str("<div class=\"empty\">No connections yet.</div>");
+        s.push_str("<div class=\"empty\">No connection selected for this report.</div>");
         return Ok(s);
     }
     let mut printed = 0usize;
+    let src_by_index = entries_by_index(source_files);
     for cv in conns {
         let tc = match &cv.tgt_cov {
             Some(t) => t,
             None => continue,
         };
-        // Group target entries by file.
-        let mut by_file: BTreeMap<String, Vec<(usize, &CoveringEntry)>> = BTreeMap::new();
-        for (entry_index, e) in tc.entries.iter().enumerate() {
-            by_file
-                .entry(e.file.clone())
-                .or_default()
-                .push((entry_index, e));
-        }
-        for v in by_file.values_mut() {
-            v.sort_by_key(|(_, e)| e.sort_key());
-        }
+        let by_file = files_by_path(tc);
 
         for (fname, entries) in &by_file {
-            let has_incoming = entries.iter().any(|(entry_index, _)| {
-                incoming.contains_key(&target_occurrence_id(cv, *entry_index))
-            });
-            if !has_incoming {
-                continue;
-            }
             printed += 1;
 
             let key = format!("{}::{}::{}", cv.k.target_peer, cv.k.target_covering, fname);
@@ -620,58 +685,31 @@ fn render_target_view(
                     .unwrap_or_else(|_| String::from("(missing)\n"));
                 let target_id = target_occurrence_id(cv, *entry_index);
                 let inc = incoming.get(&target_id).cloned().unwrap_or_default();
-                let any_broken = inc.iter().any(|l| !l.src_resolved);
-                let cov_class = if inc.is_empty() {
-                    ""
-                } else if any_broken {
-                    " covered cov-broken"
-                } else {
-                    " covered cov-linked"
+                let status = incoming_status(&inc);
+                let cov_class = match status {
+                    "linked" => " covered cov-linked",
+                    "broken" => " covered cov-broken",
+                    _ => "",
                 };
                 let inline = if e.is_line_aligned() { "" } else { " inline" };
                 s.push_str(&format!(
-                    "<span class=\"tgt-block{}{} zebra-{}\" data-tgt-id=\"{}\" data-tgt-hash=\"{}\">",
+                    "<span class=\"tgt-block{}{} zebra-{}\" data-tgt-id=\"{}\" data-tgt-hash=\"{}\" data-cycle=\"{}\" data-tip='{}'>",
                     cov_class,
                     inline,
                     i % 2,
                     target_id,
-                    &e.hash
+                    e.hash,
+                    cycle_eligible(e, !inc.is_empty()),
+                    esc(&back_tip_json(e, status, &inc, &src_by_index, &target_id))
                 ));
                 s.push_str(&numbered_content(e, &content));
-                if !inc.is_empty() {
-                    s.push_str("<span class=\"tgt-markers\">");
-                    for l in &inc {
-                        let cls = if !l.src_resolved {
-                            "tgt-marker tgt-broken"
-                        } else {
-                            "tgt-marker"
-                        };
-                        s.push_str(&format!(
-                            "<span class=\"{} tgt-to-src\" data-segid=\"{}\">\
-                                ← <code>{}</code> ({})\
-                             </span>\
-                             <span class=\"tgt-to-cmp\" title=\"show this link in Compare\" \
-                                   data-a-hash=\"{}\" data-b-id=\"{}\">⇄</span>",
-                            cls,
-                            &l.source_hash,
-                            &l.source_hash,
-                            esc(&l.conn_name),
-                            &l.source_hash,
-                            target_id
-                        ));
-                        if !l.note.is_empty() {
-                            s.push_str(&format!(" <span class=\"note\">{}</span>", esc(&l.note)));
-                        }
-                    }
-                    s.push_str("</span>");
-                }
                 s.push_str("</span>");
             }
             s.push_str("</pre></div>\n");
         }
     }
     if printed == 0 {
-        s.push_str("<div class=\"empty\">No target files have incoming links.</div>");
+        s.push_str("<div class=\"empty\">No target files in this report.</div>");
     }
     Ok(s)
 }
@@ -686,25 +724,21 @@ fn render_target_view(
 // All markup here uses `cmp-*` classes and `data-cmp-*` attributes so the
 // existing List / Source / Target views (and their JS) are untouched. Source
 // segments carry the target occurrence IDs they link to (`data-cmp-links`); target
-// segments carry the source hashes that point at them (`data-cmp-back`). The
+// segments carry the source occurrence IDs that point at them (`data-cmp-back`). The
 // compare JS uses those to highlight + scroll the counterpart panel on click.
 
 fn render_compare_view(
     repo: &Repo,
-    by_file: &BTreeMap<String, Vec<&CoveringEntry>>,
-    outgoing: &BTreeMap<String, Vec<OutgoingLink>>,
+    by_file: &Files<'_>,
+    outgoing: &BTreeMap<usize, Vec<OutgoingLink>>,
     conns: &[ConnView],
     incoming: &BTreeMap<String, Vec<IncomingLink>>,
 ) -> io::Result<String> {
     let mut s = String::from("<div class=\"cmp-grid\">\n");
 
-    // Hash -> source entry lookup, so the B-side reverse tooltip can name the
+    // Occurrence -> source entry lookup, so the B-side reverse tooltip can name the
     // A segments (loc / label / file) that point at a target segment.
-    let src_by_hash: BTreeMap<&str, &CoveringEntry> = by_file
-        .values()
-        .flatten()
-        .map(|e| (e.hash.as_str(), *e))
-        .collect();
+    let src_by_index = entries_by_index(by_file);
 
     // --- panel 1: file list for A ------------------------------------------
     s.push_str(
@@ -715,14 +749,17 @@ fn render_compare_view(
     } else {
         for (fname, entries) in by_file {
             let mut counts = (0usize, 0usize, 0usize); // linked, unlinked, broken
-            for e in entries {
-                match seg_status(outgoing, &e.hash) {
-                    "linked" => counts.0 += 1,
-                    "broken" => counts.2 += 1,
-                    _ => counts.1 += 1,
-                }
+            for (entry_index, _) in entries {
+                count_status(&mut counts, seg_status(outgoing, *entry_index));
             }
-            s.push_str(&cmp_file_item("a", fname, fname, counts, None));
+            s.push_str(&file_sidebar_item(
+                "data-cmp-file-a",
+                fname,
+                fname,
+                counts,
+                false,
+                None,
+            ));
         }
     }
     s.push_str("</aside>\n");
@@ -738,11 +775,11 @@ fn render_compare_view(
                 esc(fname),
                 esc(fname)
             ));
-            for (i, e) in entries.iter().enumerate() {
+            for (i, (entry_index, e)) in entries.iter().enumerate() {
                 let content = cache::read_live_content(repo, e)
                     .unwrap_or_else(|_| String::from("(missing)\n"));
-                let status = seg_status(outgoing, &e.hash);
-                let links = outgoing.get(&e.hash).cloned().unwrap_or_default();
+                let status = seg_status(outgoing, *entry_index);
+                let links = outgoing.get(entry_index).cloned().unwrap_or_default();
                 let link_targets: Vec<&str> = links
                     .iter()
                     .filter_map(|link| link.target_id.as_deref())
@@ -750,14 +787,15 @@ fn render_compare_view(
                 let inline = if e.is_line_aligned() { "" } else { " inline" };
                 s.push_str(&format!(
                     "<span class=\"cmp-seg cmp-seg-a status-{}{} zebra-{}\" data-status=\"{}\" \
-                           data-cmp-a-hash=\"{}\" data-cmp-links=\"{}\" data-tip='{}'>",
+                           data-cmp-a-id=\"{}\" data-cmp-links=\"{}\" data-cycle=\"{}\" data-tip='{}'>",
                     status,
                     inline,
                     i % 2,
                     status,
-                    &e.hash,
+                    source_occurrence_id(*entry_index),
                     esc(&link_targets.join(" ")),
-                    esc(&tip_json(e, &links))
+                    cycle_eligible(e, !links.is_empty()),
+                    esc(&tip_json(e, &links, *entry_index))
                 ));
                 s.push_str(&numbered_content(e, &content));
                 s.push_str("</span>");
@@ -769,7 +807,7 @@ fn render_compare_view(
 
     // --- panel 3: covering focus for B -------------------------------------
     // Show the full target covering(s). Each target segment records which
-    // source hashes point at it (if any) for the back-highlight.
+    // source occurrence IDs point at it (if any) for the back-highlight.
     s.push_str("<div class=\"cmp-focus cmp-focus-b\">");
     let mut any_b = false;
     for cv in conns {
@@ -777,16 +815,7 @@ fn render_compare_view(
             Some(t) => t,
             None => continue,
         };
-        let mut tgt_by_file: BTreeMap<String, Vec<(usize, &CoveringEntry)>> = BTreeMap::new();
-        for (entry_index, e) in tc.entries.iter().enumerate() {
-            tgt_by_file
-                .entry(e.file.clone())
-                .or_default()
-                .push((entry_index, e));
-        }
-        for v in tgt_by_file.values_mut() {
-            v.sort_by_key(|(_, e)| e.sort_key());
-        }
+        let tgt_by_file = files_by_path(tc);
         for (fname, entries) in &tgt_by_file {
             any_b = true;
             let key = format!("{}::{}::{}", cv.k.target_peer, cv.k.target_covering, fname);
@@ -803,30 +832,28 @@ fn render_compare_view(
                     .unwrap_or_else(|_| String::from("(missing)\n"));
                 let target_id = target_occurrence_id(cv, *entry_index);
                 let inc = incoming.get(&target_id).cloned().unwrap_or_default();
-                let back_hashes: Vec<String> = inc.iter().map(|l| l.source_hash.clone()).collect();
-                let status = if inc.is_empty() {
-                    "unlinked"
-                } else if inc.iter().any(|l| !l.src_resolved) {
-                    "broken"
-                } else {
-                    "linked"
-                };
+                let back_ids: Vec<String> = inc
+                    .iter()
+                    .filter_map(|l| l.source_index.map(source_occurrence_id))
+                    .collect();
+                let status = incoming_status(&inc);
                 let inline = if e.is_line_aligned() { "" } else { " inline" };
                 s.push_str(&format!(
                     "<span class=\"cmp-seg cmp-seg-b status-{}{} zebra-{}\" data-status=\"{}\" \
-                           data-cmp-b-id=\"{}\" data-cmp-b-hash=\"{}\" data-cmp-back=\"{}\" data-tip='{}'>",
+                           data-cmp-b-id=\"{}\" data-cmp-b-hash=\"{}\" data-cmp-back=\"{}\" data-cycle=\"{}\" data-tip='{}'>",
                     status,
                     inline,
                     i % 2,
                     status,
                     target_id,
-                    &e.hash,
-                    esc(&back_hashes.join(" ")),
+                    e.hash,
+                    esc(&back_ids.join(" ")),
+                    cycle_eligible(e, !inc.is_empty()),
                     esc(&back_tip_json(
                         e,
                         status,
                         &inc,
-                        &src_by_hash,
+                        &src_by_index,
                         &target_id,
                     ))
                 ));
@@ -837,7 +864,7 @@ fn render_compare_view(
         }
     }
     if !any_b {
-        s.push_str("<div class=\"empty\">No target covering. Run `covmap connect`.</div>");
+        s.push_str("<div class=\"empty\">No target files in this report.</div>");
     }
     s.push_str("</div>\n");
 
@@ -848,38 +875,7 @@ fn render_compare_view(
     if !any_b {
         s.push_str("<div class=\"file-empty\">No target covering.</div>");
     } else {
-        // group target files by (repo, covering, file), counting each
-        // segment's status (linked / unlinked / broken) the same way the
-        // focus-B panel does, so the bar matches the A side.
-        let mut groups: BTreeMap<(String, String, String), (usize, usize, usize)> = BTreeMap::new();
-        for cv in conns {
-            if let Some(tc) = &cv.tgt_cov {
-                for (entry_index, e) in tc.entries.iter().enumerate() {
-                    let inc = incoming
-                        .get(&target_occurrence_id(cv, entry_index))
-                        .cloned()
-                        .unwrap_or_default();
-                    let key = (
-                        cv.k.target_peer.clone(),
-                        cv.k.target_covering.clone(),
-                        e.file.clone(),
-                    );
-                    let g = groups.entry(key).or_insert((0, 0, 0));
-                    if inc.is_empty() {
-                        g.1 += 1; // unlinked
-                    } else if inc.iter().any(|l| !l.src_resolved) {
-                        g.2 += 1; // broken
-                    } else {
-                        g.0 += 1; // linked
-                    }
-                }
-            }
-        }
-        for ((repo_p, cov, file), counts) in groups {
-            let key = format!("{}::{}::{}", repo_p, cov, file);
-            let sub = format!("{} / {}", short_repo_name(&repo_p), cov);
-            s.push_str(&cmp_file_item("b", &file, &key, counts, Some(&sub)));
-        }
+        s.push_str(&render_target_sidebar(conns, incoming, "data-cmp-file-b"));
     }
     s.push_str("</aside>\n");
 
@@ -887,52 +883,15 @@ fn render_compare_view(
     Ok(s)
 }
 
-fn cmp_file_item(
-    side: &str,
-    name: &str,
-    key: &str,
-    counts: (usize, usize, usize),
-    sub: Option<&str>,
-) -> String {
-    let total = counts.0 + counts.1 + counts.2;
-    let denom = total.max(1) as f64;
-    let pct_l = (counts.0 as f64 / denom) * 100.0;
-    let pct_u = (counts.1 as f64 / denom) * 100.0;
-    let pct_b = (counts.2 as f64 / denom) * 100.0;
-    let sub_html = match sub {
-        Some(t) => format!("<div class=\"sub\">{}</div>", esc(t)),
-        None => String::new(),
-    };
-    format!(
-        "<div class=\"file\" data-cmp-file-{}=\"{}\">\
-           <div class=\"name\">{}</div>\
-           {}\
-           <div class=\"bar\">\
-             <span class=\"sw-linked\" style=\"width:{:.1}%\"></span>\
-             <span class=\"sw-unlinked\" style=\"width:{:.1}%\"></span>\
-             <span class=\"sw-broken\" style=\"width:{:.1}%\"></span>\
-           </div>\
-           <div class=\"counts\">{} segs · {} linked · {} unlinked · {} broken</div>\
-         </div>",
-        side,
-        esc(key),
-        esc(name),
-        sub_html,
-        pct_l,
-        pct_u,
-        pct_b,
-        total,
-        counts.0,
-        counts.1,
-        counts.2
-    )
-}
-
 // ----- tooltip JSON --------------------------------------------------------
 
-fn tip_json(e: &CoveringEntry, links: &[OutgoingLink]) -> String {
+fn tip_json(e: &CoveringEntry, links: &[OutgoingLink], source_index: usize) -> String {
     let mut s = String::from("{");
-    s.push_str(&format!("\"hash\":\"{}\",", &e.hash));
+    s.push_str(&format!(
+        "\"source_id\":\"{}\",",
+        source_occurrence_id(source_index)
+    ));
+    s.push_str(&format!("\"hash\":\"{}\",", e.hash));
     s.push_str(&format!("\"loc\":\"{}\",", json_escape(&e.loc())));
     s.push_str(&format!("\"label\":\"{}\",", json_escape(&e.label)));
     if let Some(m) = &e.message {
@@ -956,7 +915,7 @@ fn tip_json(e: &CoveringEntry, links: &[OutgoingLink]) -> String {
             json_escape(&l.conn_name),
             json_escape(&l.target_peer),
             json_escape(&l.target_covering),
-            &l.target_hash,
+            json_escape(&l.target_hash),
             l.target_id.as_deref().unwrap_or(""),
             json_escape(&l.note),
             l.src_resolved && l.tgt_resolved
@@ -973,11 +932,11 @@ fn back_tip_json(
     e: &CoveringEntry,
     status: &str,
     incoming: &[IncomingLink],
-    src_by_hash: &BTreeMap<&str, &CoveringEntry>,
+    src_by_index: &BTreeMap<usize, &CoveringEntry>,
     target_id: &str,
 ) -> String {
     let mut s = String::from("{\"dir\":\"back\",");
-    s.push_str(&format!("\"hash\":\"{}\",", &e.hash));
+    s.push_str(&format!("\"hash\":\"{}\",", e.hash));
     s.push_str(&format!("\"loc\":\"{}\",", json_escape(&e.loc())));
     s.push_str(&format!("\"label\":\"{}\",", json_escape(&e.label)));
     s.push_str(&format!("\"target_id\":\"{}\",", json_escape(target_id)));
@@ -990,14 +949,15 @@ fn back_tip_json(
         if i > 0 {
             s.push(',');
         }
-        let src = src_by_hash.get(l.source_hash.as_str());
+        let src = l.source_index.and_then(|index| src_by_index.get(&index));
         let src_loc = src.map(|e| e.loc()).unwrap_or_default();
         let src_label = src.map(|e| e.label.clone()).unwrap_or_default();
         let src_file = src.map(|e| e.file.clone()).unwrap_or_default();
         s.push_str(&format!(
-            "{{\"conn\":\"{}\",\"source_hash\":\"{}\",\"source_loc\":\"{}\",\"source_label\":\"{}\",\"source_file\":\"{}\",\"note\":\"{}\",\"resolved\":{}}}",
+            "{{\"conn\":\"{}\",\"source_hash\":\"{}\",\"source_id\":\"{}\",\"source_loc\":\"{}\",\"source_label\":\"{}\",\"source_file\":\"{}\",\"note\":\"{}\",\"resolved\":{}}}",
             json_escape(&l.conn_name),
-            &l.source_hash,
+            json_escape(&l.source_hash),
+            l.source_index.map(source_occurrence_id).unwrap_or_default(),
             json_escape(&src_loc),
             json_escape(&src_label),
             json_escape(&src_file),
@@ -1055,7 +1015,11 @@ const HEAD_TEMPLATE: &str = r#"<!doctype html>
   --c-unlinked: #cbd5e1;
   --c-broken:   #ef4444;
 }
-body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; margin: 0; color: #222; }
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; margin: 0; color: #222;
+  display: grid; grid-template-rows: auto auto minmax(0, 1fr);
+  height: 100vh; height: 100dvh; overflow: hidden;
+}
 header { background: #1e293b; color: white; padding: 1rem 1.5rem; display: flex; align-items: center; justify-content: space-between; }
 header h1 { margin: 0; font-size: 1.3rem; }
 header .sub { opacity: 0.85; font-size: 0.85rem; margin-top: 0.25rem; }
@@ -1063,7 +1027,8 @@ header code { background: rgba(255,255,255,0.1); padding: 0 .3em; border-radius:
 .view-toggle { display: flex; gap: 0; border: 1px solid #475569; border-radius: 6px; overflow: hidden; }
 .view-toggle button { background: transparent; color: white; border: 0; padding: 0.4rem 0.85rem; cursor: pointer; font-size: 0.85rem; }
 .view-toggle button.active { background: #475569; }
-main { display: grid; grid-template-columns: 320px 1fr; min-height: calc(100vh - 110px); }
+/* Constrain the report below its header/filters so each pane owns its scroll. */
+main { display: grid; grid-template-columns: 320px minmax(0, 1fr); min-height: 0; }
 aside { border-right: 1px solid #e5e7eb; background: #f9fafb; overflow-y: auto; }
 .file { padding: 0.75rem 1rem; border-bottom: 1px solid #e5e7eb; cursor: pointer; }
 .file:hover { background: #eef2ff; }
@@ -1072,7 +1037,10 @@ aside { border-right: 1px solid #e5e7eb; background: #f9fafb; overflow-y: auto; 
 .file .bar { display: flex; height: 6px; margin-top: 0.35rem; border-radius: 3px; overflow: hidden; background: #e5e7eb; }
 .file .bar span { display: block; height: 100%; }
 .file .counts { font-size: 0.75rem; color: #64748b; margin-top: 0.25rem; }
-section { padding: 1.5rem; overflow-y: auto; }
+.cycle-segments { background: transparent; border: 0; padding: 0; font: inherit; color: #1d4ed8; text-decoration: underline; cursor: pointer; }
+.cycle-segments:hover { color: #1e40af; }
+.cycle-segments:focus-visible { outline: 2px solid #3b82f6; outline-offset: 2px; }
+section { min-width: 0; min-height: 0; padding: 1.5rem; overflow-y: auto; }
 
 .segment { border: 1px solid #e5e7eb; border-radius: 6px; padding: 0.85rem 1rem; margin-bottom: 0.75rem; background: white; }
 .segment.clickable { cursor: pointer; }
@@ -1158,7 +1126,7 @@ section { padding: 1.5rem; overflow-y: auto; }
   background: #fafafa; border: 1px solid #e5e7eb; border-radius: 4px;
   padding: 0.75rem 1rem 0.75rem 4.75rem;
 }
-.tgt-block { display: block; padding: 0.15rem 0.4rem; margin: 0.2rem -0.4rem; border-left: 4px solid transparent; }
+.tgt-block { display: block; padding: 0.15rem 0.4rem; margin: 0.2rem -0.4rem; border-left: 4px solid transparent; cursor: help; }
 .tgt-block.inline {
   display: inline; border-left: none; padding: 0.05em 0.1em; margin: 0; border-radius: 3px;
   box-decoration-break: clone; -webkit-box-decoration-break: clone;
@@ -1166,11 +1134,6 @@ section { padding: 1.5rem; overflow-y: auto; }
 .tgt-block.covered.cov-linked { background: rgba(34, 197, 94, 0.12); border-left-color: var(--c-linked); }
 .tgt-block.covered.cov-broken { background: rgba(239, 68, 68, 0.14); border-left-color: var(--c-broken); }
 .tgt-block.flash { animation: flash 1.6s ease-out; }
-.tgt-markers { display: block; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; font-size: 0.72rem; margin: 0.15rem 0; }
-.tgt-marker { display: inline-block; margin-right: 0.5rem; padding: 0.05rem 0.4rem 0.05rem 0.3rem; border-radius: 3px; background: #f1f5f9; color: #0f172a; cursor: pointer; }
-.tgt-marker:hover { background: #dbeafe; }
-.tgt-marker.tgt-broken { background: #fee2e2; color: #991b1b; }
-.tgt-to-src { color: #1d4ed8; }
 .tgt-to-cmp { display: inline-block; margin-right: 0.5rem; padding: 0.05rem 0.4rem; border-radius: 3px; background: #f1f5f9; color: #475569; cursor: pointer; }
 .tgt-to-cmp:hover { background: #e0e7ff; color: #1e293b; }
 
@@ -1185,16 +1148,16 @@ code.ok { color: #166534; }
 /* When compare is active, let the section span the whole width (the shared
    sidebar is hidden by the compare JS) and host its own 4-column grid. */
 main.compare-active { grid-template-columns: 1fr; }
-#view-compare { padding: 0; }
+#view-compare { height: 100%; padding: 0; }
 .cmp-grid {
   display: grid;
   grid-template-columns: 240px minmax(0, 1fr) minmax(0, 1fr) 240px;
-  height: calc(100vh - 170px);
+  height: 100%;
 }
 .cmp-files { background: #f9fafb; overflow-y: auto; font-size: 0.85rem; }
 .cmp-files-a { border-right: 1px solid #e5e7eb; }
 .cmp-files-b { border-left: 1px solid #e5e7eb; }
-.cmp-files .file .sub { font-size: 0.7rem; color: #94a3b8; margin-top: 0.1rem; word-break: break-all; }
+.file .sub { font-size: 0.7rem; color: #94a3b8; margin-top: 0.1rem; word-break: break-all; }
 .cmp-files-head {
   position: sticky; top: 0; background: #eef2f7; padding: 0.5rem 0.85rem;
   font-weight: 600; font-size: 0.75rem; text-transform: uppercase;
@@ -1239,7 +1202,7 @@ main.compare-active { grid-template-columns: 1fr; }
    counterparts as you click through them. */
 .cmp-seg.cmp-current { box-shadow: 0 0 0 2px #3b82f6 inset, -4px 0 0 0 #3b82f6; }
 .cmp-seg.flash  { animation: flash 1.6s ease-out; }
-/* Persistent "you came from Compare" ring on the segment a ↗ landed on, so
+/* Persistent "you came from Compare" ring on the segment opened there, so
    it stays marked while you read the Source / Target view. */
 .src-seg.cmp-origin, .tgt-block.cmp-origin { box-shadow: 0 0 0 2px #3b82f6 inset; }
 /* Floating "↩ Back to Compare" pill. */
@@ -1278,38 +1241,69 @@ let currentView = 'list';
 // Compare click-to-cycle state: repeated clicks on the same segment step
 // through its counterparts one at a time (origin element + current index).
 let cmpCycle = { origin: null, els: [], idx: 0 };
-// The link a ↗ left Compare on, so "↩ Back to Compare" can restore it exactly.
+// The endpoints a view toggle or ↗ left Compare on, for "↩ Back to Compare".
 let cmpReturn = null;
 
-document.querySelectorAll('#sidebar-source .file').forEach(f => {
+function selectSidebarFile(f) {
+  f.parentElement.querySelectorAll('.file').forEach(x => x.classList.toggle('active', x === f));
+}
+
+// Each button owns its cursor. Rendered spans already follow (line, column)
+// order, and occurrence elements keep equal-content segments distinct.
+function wireFileNavigation(f, getBlock, activate) {
   f.addEventListener('click', () => {
-    document.querySelectorAll('#sidebar-source .file').forEach(x => x.classList.remove('active'));
-    f.classList.add('active');
-    activeFile = f.dataset.file;
-    applyAll();
-    if (currentView === 'source' && activeFile !== '__all__') {
-      const el = document.querySelector(`.src-file[data-file="${CSS.escape(activeFile)}"]`);
-      if (el) el.scrollIntoView({behavior: 'smooth', block: 'start'});
-    }
+    activate();
+    if (f.closest('#sidebar-source') && currentView !== 'source') return;
+    const block = getBlock();
+    if (block) block.scrollIntoView({behavior: 'smooth', block: 'start'});
   });
+  const button = f.querySelector('.cycle-segments');
+  if (!button) return;
+  let index = 0;
+  button.addEventListener('click', ev => {
+    ev.stopPropagation();
+    const block = getBlock();
+    const segments = block ? block.querySelectorAll('[data-cycle="true"]') : [];
+    if (!segments.length) return;
+    activate();
+    // The Source sidebar is shared with List; open the file's content there.
+    if (f.closest('#sidebar-source') && currentView !== 'source') {
+      document.querySelector('.view-toggle button[data-view="source"]').click();
+    }
+    const segment = segments[index];
+    index = (index + 1) % segments.length;
+    if (segment.classList.contains('cmp-seg')) {
+      cmpClearHot();
+      segment.classList.add('cmp-hot');
+    }
+    segment.scrollIntoView({behavior: 'smooth', block: 'center'});
+    segment.classList.remove('flash'); void segment.offsetWidth; segment.classList.add('flash');
+  });
+}
+
+document.querySelectorAll('#sidebar-source .file').forEach(f => {
+  wireFileNavigation(f,
+    () => document.querySelector(`.src-file[data-file="${CSS.escape(f.dataset.file)}"]`),
+    () => {
+      selectSidebarFile(f);
+      activeFile = f.dataset.file;
+      applyAll();
+    });
 });
 
 document.querySelectorAll('#sidebar-target .file').forEach(f => {
-  f.addEventListener('click', () => {
-    document.querySelectorAll('#sidebar-target .file').forEach(x => x.classList.remove('active'));
-    f.classList.add('active');
-    const key = f.dataset.targetFile;
-    const el = document.querySelector(`.tgt-file[data-target-file="${CSS.escape(key)}"]`);
-    if (el) el.scrollIntoView({behavior: 'smooth', block: 'start'});
-  });
+  wireFileNavigation(f,
+    () => document.querySelector(`.tgt-file[data-target-file="${CSS.escape(f.dataset.targetFile)}"]`),
+    () => selectSidebarFile(f));
 });
 
 document.querySelectorAll('.flt').forEach(c => c.addEventListener('change', applyAll));
 
-document.querySelectorAll('.view-toggle button').forEach(b => b.addEventListener('click', () => {
-  document.querySelectorAll('.view-toggle button').forEach(x => x.classList.remove('active'));
-  b.classList.add('active');
-  currentView = b.dataset.view;
+// Programmatic jumps choose their own endpoint; only the view buttons inherit
+// Compare's selection. Keep layout switching separate to avoid nested jumps.
+function setView(view) {
+  document.querySelectorAll('.view-toggle button').forEach(x => x.classList.toggle('active', x.dataset.view === view));
+  currentView = view;
   document.getElementById('view-list').classList.toggle('hidden', currentView !== 'list');
   document.getElementById('view-source').classList.toggle('hidden', currentView !== 'source');
   document.getElementById('view-target').classList.toggle('hidden', currentView !== 'target');
@@ -1321,44 +1315,68 @@ document.querySelectorAll('.view-toggle button').forEach(b => b.addEventListener
   document.getElementById('sidebar').classList.toggle('hidden', cmp);
   document.getElementById('sidebar-source').classList.toggle('hidden', !cmp && currentView === 'target');
   document.getElementById('sidebar-target').classList.toggle('hidden', cmp || currentView !== 'target');
+  tooltip.classList.remove('visible');
+  if (cmp) {
+    clearOrigin();
+    hideReturnPill();
+  }
   applyAll();
+}
+
+function cmpSelected(side) {
+  return document.querySelector(`.cmp-seg-${side}.cmp-current`)
+    || document.querySelector(`.cmp-seg-${side}.cmp-hot`);
+}
+
+document.querySelectorAll('.view-toggle button').forEach(b => b.addEventListener('click', () => {
+  const view = b.dataset.view;
+  const side = view === 'source' ? 'a' : view === 'target' ? 'b' : null;
+  const selected = currentView === 'compare' && side ? cmpSelected(side) : null;
+  if (!selected) {
+    setView(view);
+    return;
+  }
+  const a = cmpSelected('a'), target = cmpSelected('b');
+  cmpReturn = { a: a ? a.dataset.cmpAId : null, b: target ? target.dataset.cmpBId : null };
+  if (view === 'source') jumpToSource(selected.dataset.cmpAId, true);
+  else jumpToTarget(selected.dataset.cmpBId, true);
+  showReturnPill();
 }));
 
 // Drop any persistent "came from Compare" marker before setting a new one.
 function clearOrigin() {
   document.querySelectorAll('.cmp-origin').forEach(x => x.classList.remove('cmp-origin'));
 }
-// `origin` (set when arriving via ↗) leaves a persistent blue ring on the
-// landed segment, so it stays marked as "where you came from" while you read.
-function jumpToSource(segid, file, origin) {
-  document.querySelector('.view-toggle button[data-view="source"]').click();
-  if (file) {
-    const sf = document.querySelector(`.src-file[data-file="${CSS.escape(file)}"]`);
-    if (sf) sf.scrollIntoView({behavior: 'smooth', block: 'start'});
+// Select the destination file without scrolling to its heading. In Source,
+// this also reveals an endpoint hidden by a previously selected file filter.
+function landOnSegment(el, origin) {
+  if (!el) return;
+  const source = el.classList.contains('src-seg');
+  const attribute = source ? 'data-file' : 'data-target-file';
+  const file = source ? el.dataset.file : el.closest('.tgt-file').dataset.targetFile;
+  const row = document.querySelector(`#sidebar-${source ? 'source' : 'target'} .file[${attribute}="${CSS.escape(file)}"]`);
+  if (row) selectSidebarFile(row);
+  if (source) {
+    activeFile = file;
+    applyAll();
   }
-  const el = document.querySelector(`.src-seg[data-segid="${CSS.escape(segid)}"]`);
-  if (el) {
-    el.scrollIntoView({behavior: 'smooth', block: 'center'});
-    el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash');
-    clearOrigin();
-    if (origin) el.classList.add('cmp-origin');
-  }
+  el.scrollIntoView({behavior: 'smooth', block: 'center'});
+  el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash');
+  clearOrigin();
+  if (origin) el.classList.add('cmp-origin');
+}
+
+function jumpToSource(segid, origin) {
+  setView('source');
+  landOnSegment(document.querySelector(`.src-seg[data-segid="${CSS.escape(segid)}"]`), origin);
 }
 
 function jumpToTarget(targetId, origin) {
-  document.querySelector('.view-toggle button[data-view="target"]').click();
-  if (targetId) {
-    const block = document.querySelector(`.tgt-block[data-tgt-id="${CSS.escape(targetId)}"]`);
-    if (block) {
-      block.scrollIntoView({behavior: 'smooth', block: 'center'});
-      block.classList.remove('flash'); void block.offsetWidth; block.classList.add('flash');
-      clearOrigin();
-      if (origin) block.classList.add('cmp-origin');
-    }
-  }
+  setView('target');
+  landOnSegment(document.querySelector(`.tgt-block[data-tgt-id="${CSS.escape(targetId)}"]`), origin);
 }
 
-// Floating "↩ Back to Compare" pill, shown after a ↗ leaves Compare.
+// Floating "↩ Back to Compare" pill after a view toggle or ↗ leaves a selection.
 function showReturnPill() {
   let pill = document.getElementById('cmp-return');
   if (!pill) {
@@ -1373,28 +1391,20 @@ function hideReturnPill() {
   const pill = document.getElementById('cmp-return');
   if (pill) pill.classList.remove('visible');
 }
-// Leaving for Compare by any route (view toggle, ⇄) clears the origin marker
-// and the pill, so they only mark a genuine ↗ round-trip.
-document.querySelector('.view-toggle button[data-view="compare"]').addEventListener('click', () => {
-  clearOrigin();
-  hideReturnPill();
-});
-
 document.addEventListener('click', ev => {
   // "show link in Compare" (⇄): enter Compare and land on the link, both
-  // endpoints highlighted. Offered by the Target-view markers and the
-  // Source / List tooltip, so each single-segment view has a way back into
-  // the side-by-side. Checked before the plainer jumps that share their row.
+  // endpoints highlighted. Offered by the Target tooltip; checked before
+  // the source jumps that share its link rows.
   const toCmp = ev.target.closest('.tgt-to-cmp');
   if (toCmp) {
     tooltip.classList.remove('visible');
-    cmpJumpToLink(toCmp.dataset.aHash, toCmp.dataset.bId);
+    cmpJumpToLink(toCmp.dataset.aId, toCmp.dataset.bId);
     return;
   }
   // target → source jumps
   const back = ev.target.closest('.tgt-to-src');
   if (back) {
-    jumpToSource(back.dataset.segid, '');
+    jumpToSource(back.dataset.segid);
     return;
   }
   // "open in full view" (↗): open THIS segment in its own dedicated view —
@@ -1407,7 +1417,7 @@ document.addEventListener('click', ev => {
     tooltip.classList.remove('visible');
     if (open.dataset.openView === 'source') {
       cmpReturn = { a: open.dataset.segid, b: null };
-      jumpToSource(open.dataset.segid, '', true);
+      jumpToSource(open.dataset.segid, true);
     } else {
       cmpReturn = { a: null, b: open.dataset.targetId };
       jumpToTarget(open.dataset.targetId, true);
@@ -1436,10 +1446,10 @@ document.addEventListener('click', ev => {
 // (the A segment in its panel, the B segment in its). Used by the reciprocal
 // control in the Source / Target views. A missing endpoint (broken link) is
 // simply skipped, so a half-resolved link still shows the side that exists.
-function cmpJumpToLink(aHash, bId) {
-  document.querySelector('.view-toggle button[data-view="compare"]').click();
+function cmpJumpToLink(aId, bId) {
+  setView('compare');
   cmpClearHot();
-  const a = aHash ? document.querySelector(`.cmp-seg-a[data-cmp-a-hash="${CSS.escape(aHash)}"]`) : null;
+  const a = aId ? document.querySelector(`.cmp-seg-a[data-cmp-a-id="${CSS.escape(aId)}"]`) : null;
   const b = bId ? document.querySelector(`.cmp-seg-b[data-cmp-b-id="${CSS.escape(bId)}"]`) : null;
   if (a) { a.scrollIntoView({behavior: 'smooth', block: 'center'}); cmpFlash(a); }
   if (b) { b.scrollIntoView({behavior: 'smooth', block: 'center'}); cmpFlash(b); }
@@ -1447,12 +1457,12 @@ function cmpJumpToLink(aHash, bId) {
 
 document.querySelectorAll('.segment.clickable').forEach(card => {
   card.addEventListener('click', () => {
-    const segid = card.dataset.hash;
+    const segid = card.dataset.segid;
     const file = card.dataset.file;
     document.querySelectorAll('#sidebar-source .file').forEach(x => {
       if (x.dataset.file === file) x.click();
     });
-    jumpToSource(segid, file);
+    jumpToSource(segid);
   });
 });
 
@@ -1518,23 +1528,20 @@ function cmpWire(seg, linksAttr, sideSel, attr) {
 document.querySelectorAll('.cmp-seg-a').forEach(seg =>
   cmpWire(seg, 'cmpLinks', '.cmp-seg-b', 'data-cmp-b-id'));
 document.querySelectorAll('.cmp-seg-b').forEach(seg =>
-  cmpWire(seg, 'cmpBack', '.cmp-seg-a', 'data-cmp-a-hash'));
+  cmpWire(seg, 'cmpBack', '.cmp-seg-a', 'data-cmp-a-id'));
 // Compare file lists scroll their panel to the chosen file.
-document.querySelectorAll('.cmp-files-a .file').forEach(f => {
-  f.addEventListener('click', () => {
-    const el = document.querySelector(`.cmp-file-block[data-cmp-file-a="${CSS.escape(f.dataset.cmpFileA)}"]`);
-    if (el) el.scrollIntoView({behavior: 'smooth', block: 'start'});
-  });
-});
-document.querySelectorAll('.cmp-files-b .file').forEach(f => {
-  f.addEventListener('click', () => {
-    const el = document.querySelector(`.cmp-file-block[data-cmp-file-b="${CSS.escape(f.dataset.cmpFileB)}"]`);
-    if (el) el.scrollIntoView({behavior: 'smooth', block: 'start'});
+['a', 'b'].forEach(side => {
+  document.querySelectorAll(`.cmp-files-${side} .file`).forEach(f => {
+    const key = f.getAttribute(`data-cmp-file-${side}`);
+    wireFileNavigation(f,
+      () => document.querySelector(`.cmp-file-block[data-cmp-file-${side}="${CSS.escape(key)}"]`),
+      () => selectSidebarFile(f));
   });
 });
 
-// Hover tooltips on source segments.
+// Hover tooltips on report segments.
 const tooltip = document.getElementById('tooltip');
+const tooltipSegments = '.src-seg, .tgt-block, .segment, .cmp-seg-a, .cmp-seg-b';
 function escHtml(s) {
   return s.replace(/[&<>"']/g, c =>
     ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -1546,7 +1553,7 @@ function renderTip(data) {
   // in its own Source view (an A segment lives in the source covering) — it
   // does not jump to the linked B counterpart.
   const openIcon = inCompare
-    ? ` <span class="tt-open" title="open this segment in the Source view" data-open-view="source" data-segid="${data.hash}">↗</span>`
+    ? ` <span class="tt-open" title="open this segment in the Source view" data-open-view="source" data-segid="${data.source_id}">↗</span>`
     : '';
   let html = `<div class="tt-title"><span class="badge ${data.status}">${data.status}</span>${escHtml(data.label || data.loc)}${openIcon}</div>`;
   html += `<div class="tt-meta">${escHtml(data.loc)} · <code>${data.hash}</code></div>`;
@@ -1578,10 +1585,13 @@ function renderTip(data) {
   return html;
 }
 // Tooltip for a B (target) segment: describes THIS segment, then lists the
-// A segments pointing at it (informational). The header ↗ opens this B
-// segment in its own Target view — not the counterpart A segment.
+// A segments pointing at it. In Compare, links are informational and ↗ opens
+// this B segment in Target. Target offers source/Compare navigation on hover.
 function renderBackTip(data) {
-  const openIcon = ` <span class="tt-open" title="open this segment in the Target view" data-open-view="target" data-target-id="${data.target_id||''}">↗</span>`;
+  const inCompare = currentView === 'compare';
+  const openIcon = inCompare
+    ? ` <span class="tt-open" title="open this segment in the Target view" data-open-view="target" data-target-id="${data.target_id||''}">↗</span>`
+    : '';
   let html = `<div class="tt-title"><span class="badge ${data.status}">${data.status}</span>${escHtml(data.label || data.loc)}${openIcon}</div>`;
   html += `<div class="tt-meta">${escHtml(data.loc)} · <code>${data.hash}</code></div>`;
   if (data.message) {
@@ -1594,7 +1604,13 @@ function renderBackTip(data) {
       const cls = l.resolved ? '' : ' broken';
       const note = l.note ? ` <span class="note">— ${escHtml(l.note)}</span>` : '';
       const name = l.source_label || l.source_loc || l.source_hash.slice(0,12);
-      html += `<li><code class="${cls.trim()}">${escHtml(name)}</code> via ${escHtml(l.conn)}${note}</li>`;
+      const source = !inCompare && l.source_id
+        ? `<span class="tt-link tgt-to-src" data-segid="${escHtml(l.source_id)}">${escHtml(name)}</span>`
+        : `<code class="${cls.trim()}">${escHtml(name)}</code>`;
+      const compare = !inCompare
+        ? ` <span class="tgt-to-cmp" title="show this link in Compare" data-a-id="${escHtml(l.source_id)}" data-b-id="${escHtml(data.target_id)}">⇄</span>`
+        : '';
+      html += `<li>${source} via ${escHtml(l.conn)}${note}${compare}</li>`;
     }
     html += '</ul>';
   } else {
@@ -1626,16 +1642,16 @@ function hideTipSoon() {
 }
 function cancelHide() { if (tipTimer) { clearTimeout(tipTimer); tipTimer = null; } }
 document.addEventListener('mouseover', ev => {
-  const seg = ev.target.closest('.src-seg, .segment, .cmp-seg-a, .cmp-seg-b');
+  const seg = ev.target.closest(tooltipSegments);
   if (seg && seg.dataset.tip) { cancelHide(); showTip(seg, ev); return; }
   if (ev.target.closest('#tooltip')) { cancelHide(); return; }
 });
 document.addEventListener('mouseout', ev => {
-  const leftSeg = ev.target.closest('.src-seg, .segment, .cmp-seg-a, .cmp-seg-b');
+  const leftSeg = ev.target.closest(tooltipSegments);
   const wentToTooltip = ev.relatedTarget && ev.relatedTarget.closest && ev.relatedTarget.closest('#tooltip');
-  const stillOnSeg = ev.relatedTarget && ev.relatedTarget.closest && ev.relatedTarget.closest('.src-seg, .segment, .cmp-seg-a, .cmp-seg-b');
+  const stillOnSeg = ev.relatedTarget && ev.relatedTarget.closest && ev.relatedTarget.closest(tooltipSegments);
   if (leftSeg && !wentToTooltip && !stillOnSeg) hideTipSoon();
-  if (ev.target.closest('#tooltip') && (!ev.relatedTarget || (!ev.relatedTarget.closest('#tooltip') && !ev.relatedTarget.closest('.src-seg, .segment, .cmp-seg-a, .cmp-seg-b')))) {
+  if (ev.target.closest('#tooltip') && (!ev.relatedTarget || (!ev.relatedTarget.closest('#tooltip') && !ev.relatedTarget.closest(tooltipSegments)))) {
     hideTipSoon();
   }
 });
@@ -1680,6 +1696,143 @@ mod tests {
         let tag_start = html[..attribute_start].rfind("<span").unwrap();
         let tag_end = attribute_start + html[attribute_start..].find('>').unwrap() + 1;
         &html[tag_start..tag_end]
+    }
+
+    #[test]
+    fn sidebar_cycles_include_labels_and_broken_links_by_occurrence() {
+        let repo = temp_repo("sidebar-cycles");
+        fs::write(repo.root.join("inline.txt"), "xxxxx\n").unwrap();
+        let labels = ["unknown", "review", "unknown", "unknown", ""];
+        let entries = labels
+            .iter()
+            .enumerate()
+            .map(|(i, label)| {
+                let mut e = entry(&segment::hash_of("x"), "inline.txt", 1, &format!("part{i}"));
+                e.label = label.to_string();
+                e.a_col = Some(i + 1);
+                e.b_col = if i == 4 { None } else { Some(i + 1) };
+                e
+            })
+            .collect();
+        Covering {
+            name: "source".to_string(),
+            entries,
+        }
+        .write(&repo)
+        .unwrap();
+        Connection {
+            name: "map".to_string(),
+            source_covering: "source".to_string(),
+            target_peer: ".".to_string(),
+            target_covering: "source".to_string(),
+            links: [
+                ("@part2", "@part2"),
+                ("@part3", "@gone"),
+                ("@gone", "@part3"),
+            ]
+            .into_iter()
+            .map(|(a, b)| Link {
+                a: a.to_string(),
+                b: b.to_string(),
+                note: String::new(),
+            })
+            .collect(),
+        }
+        .write(&repo)
+        .unwrap();
+
+        let html = render(&repo, None, Some("map")).unwrap();
+        assert_eq!(html.matches("class=\"cycle-segments\"").count(), 4);
+        for attr in [
+            "data-segid",
+            "data-tgt-id",
+            "data-cmp-a-id",
+            "data-cmp-b-id",
+        ] {
+            let mut previous = 0;
+            for (i, eligible) in [false, true, true, true, false].iter().enumerate() {
+                let id = if attr == "data-segid" || attr == "data-cmp-a-id" {
+                    format!("s{i}")
+                } else {
+                    format!("t0-{i}")
+                };
+                // Source also has list cards; constrain this lookup to spans.
+                let marker = if attr == "data-segid" {
+                    format!("{attr}=\"{id}\" data-file=")
+                } else {
+                    format!("{attr}=\"{id}\"")
+                };
+                let tag = opening_span(&html, &marker);
+                assert!(tag.contains(&format!("data-cycle=\"{eligible}\"")), "{tag}");
+                let position = html.find(&marker).unwrap();
+                assert!(
+                    position > previous,
+                    "inline segments must stay in column order"
+                );
+                previous = position;
+            }
+        }
+        fs::remove_dir_all(repo.root).unwrap();
+    }
+
+    #[test]
+    fn target_lists_and_renders_all_files_without_any_links() {
+        let repo = temp_repo("unlinked-target-files");
+        Covering {
+            name: "source".to_string(),
+            entries: Vec::new(),
+        }
+        .write(&repo)
+        .unwrap();
+        let mut target = Covering {
+            name: "target".to_string(),
+            entries: Vec::new(),
+        };
+        for (file, label) in [("A.txt", "review"), ("B.txt", "unknown"), ("C.txt", "")] {
+            fs::write(repo.root.join(file), "content\n").unwrap();
+            let mut e = entry(&segment::hash_of("content\n"), file, 1, file);
+            e.label = label.to_string();
+            target.entries.push(e);
+        }
+        target.write(&repo).unwrap();
+        Connection {
+            name: "map".to_string(),
+            source_covering: "source".to_string(),
+            target_peer: ".".to_string(),
+            target_covering: "target".to_string(),
+            links: Vec::new(),
+        }
+        .write(&repo)
+        .unwrap();
+
+        let html = render(&repo, None, Some("map")).unwrap();
+        let sidebar = html
+            .split_once("id=\"sidebar-target\"")
+            .unwrap()
+            .1
+            .split_once("</aside>")
+            .unwrap()
+            .0;
+        assert_eq!(
+            sidebar.matches("0 linked · 1 unlinked · 0 broken").count(),
+            3
+        );
+        for (index, file) in ["A.txt", "B.txt", "C.txt"].iter().enumerate() {
+            let key = format!(".::target::{file}");
+            assert!(sidebar.contains(&format!("data-target-file=\"{key}\"")));
+            assert!(html.contains(&format!("class=\"tgt-file\" data-target-file=\"{key}\"")));
+            assert!(html.contains(&format!("data-cmp-file-b=\"{key}\"")));
+            let span = opening_span(&html, &format!("data-tgt-id=\"t0-{index}\""));
+            assert!(span.contains(&format!("data-cycle=\"{}\"", index == 0)));
+        }
+
+        // An empty target has an honest empty state, independent of link count.
+        target.entries.clear();
+        target.write(&repo).unwrap();
+        let empty_html = render(&repo, None, Some("map")).unwrap();
+        assert!(empty_html.contains("class=\"file-empty\">No target files in this report."));
+        assert!(empty_html.contains("class=\"empty\">No target files in this report."));
+        fs::remove_dir_all(repo.root).unwrap();
     }
 
     #[test]
@@ -1772,6 +1925,234 @@ mod tests {
     }
 
     #[test]
+    fn html_selectors_are_exclusive_and_covering_reports_ignore_connections() {
+        let repo = temp_repo("covering-connection-mismatch");
+        fs::write(repo.root.join("file.txt"), "same\n").unwrap();
+        for name in ["source", "other"] {
+            Covering {
+                name: name.to_string(),
+                entries: vec![entry(&segment::hash_of("same\n"), "file.txt", 1, "one")],
+            }
+            .write(&repo)
+            .unwrap();
+        }
+        Connection {
+            name: "map".to_string(),
+            source_covering: "source".to_string(),
+            target_peer: ".".to_string(),
+            target_covering: "source".to_string(),
+            links: vec![Link {
+                a: "@one".to_string(),
+                b: "@one".to_string(),
+                note: "self link".to_string(),
+            }],
+        }
+        .write(&repo)
+        .unwrap();
+
+        // Matching and mismatching pairs are equally invalid, as are unknown names.
+        for covering in ["source", "other", "missing"] {
+            let error = render(&repo, Some(covering), Some("map")).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+            assert_eq!(
+                error.to_string(),
+                "html: --covering and --connection are mutually exclusive"
+            );
+        }
+        repo.write_head("other").unwrap();
+        let html = render(&repo, None, Some("map")).unwrap();
+        assert!(html.contains("self link"));
+        assert!(html.contains("data-cmp-links=\"t0-0\""));
+        assert!(html.contains("data-cmp-back=\"s0\""));
+
+        let standalone = render(&repo, Some("other"), None).unwrap();
+        assert!(standalone.contains("0 connection(s)"));
+        assert!(!standalone.contains("self link"));
+        assert!(standalone.contains("No connection selected for this report."));
+        assert!(!standalone.contains("No connections yet."));
+        // Neither explicit nor default standalone rendering may read connections.
+        fs::write(repo.connections_dir().join("map"), "malformed connection\n").unwrap();
+        assert_eq!(render(&repo, Some("other"), None).unwrap(), standalone);
+        assert_eq!(render(&repo, None, None).unwrap(), standalone);
+        assert!(render(&repo, None, Some("map")).is_err());
+        assert_eq!(
+            render(&repo, Some("missing"), None).unwrap_err().kind(),
+            io::ErrorKind::NotFound
+        );
+        assert_eq!(
+            render(&repo, None, Some("missing")).unwrap_err().kind(),
+            io::ErrorKind::NotFound
+        );
+        fs::remove_dir_all(repo.root).unwrap();
+    }
+
+    #[test]
+    fn duplicate_source_hashes_keep_their_own_targets() {
+        let repo = temp_repo("duplicate-sources");
+        fs::write(repo.root.join("A.md"), "Repeated.\nRepeated.\n").unwrap();
+        fs::write(repo.root.join("B.md"), "One.\nTwo.\n").unwrap();
+        let source_hash = segment::hash_of("Repeated.\n");
+        Covering {
+            name: "source".to_string(),
+            entries: vec![
+                entry(&source_hash, "A.md", 1, "first"),
+                entry(&source_hash, "A.md", 2, "second"),
+            ],
+        }
+        .write(&repo)
+        .unwrap();
+        Covering {
+            name: "target".to_string(),
+            entries: vec![
+                entry(&segment::hash_of("One.\n"), "B.md", 1, "first"),
+                entry(&segment::hash_of("Two.\n"), "B.md", 2, "second"),
+            ],
+        }
+        .write(&repo)
+        .unwrap();
+        Connection {
+            name: "map".to_string(),
+            source_covering: "source".to_string(),
+            target_peer: ".".to_string(),
+            target_covering: "target".to_string(),
+            links: ["first", "second"]
+                .into_iter()
+                .map(|name| Link {
+                    a: format!("@{name}"),
+                    b: format!("@{name}"),
+                    note: format!("{name} mapping"),
+                })
+                .collect(),
+        }
+        .write(&repo)
+        .unwrap();
+
+        let html = render(&repo, None, Some("map")).unwrap();
+        let source_tags: Vec<_> = html
+            .split("<span class=\"cmp-seg cmp-seg-a ")
+            .skip(1)
+            .map(|part| part.split_once('>').unwrap().0)
+            .collect();
+        assert_eq!(source_tags.len(), 2);
+        for (index, tag) in source_tags.iter().enumerate() {
+            assert!(
+                tag.contains(&format!("data-cmp-links=\"t0-{index}\"")),
+                "source occurrence {index} has incorrect targets: {tag}"
+            );
+            assert!(tag.contains(&format!("data-cmp-a-id=\"s{index}\"")));
+            let source = opening_span(&html, &format!("data-segid=\"s{index}\" data-file="));
+            let target = opening_span(&html, &format!("data-cmp-b-id=\"t0-{index}\""));
+            assert!(target.contains(&format!("data-cmp-back=\"s{index}\"")));
+            assert!(target.contains(&esc(&format!(
+                "\"source_loc\":\"A.md:{}..{}\"",
+                index + 1,
+                index + 1
+            ))));
+            for (other, name) in ["first", "second"].iter().enumerate() {
+                for view in [*tag, source, target] {
+                    assert_eq!(view.contains(&format!("{name} mapping")), other == index);
+                }
+            }
+        }
+        fs::remove_dir_all(repo.root).unwrap();
+    }
+
+    #[test]
+    fn duplicate_source_status_and_broken_navigation_follow_endpoint_resolution() {
+        let repo = temp_repo("duplicate-source-status");
+        for file in ["A.md", "B.md", "C.md"] {
+            fs::write(repo.root.join(file), "same\n").unwrap();
+        }
+        fs::write(repo.root.join("target.md"), "target\n".repeat(2)).unwrap();
+        let source_hash = segment::hash_of("same\n");
+        Covering {
+            name: "source".to_string(),
+            entries: [("A.md", "linked"), ("B.md", "broken"), ("C.md", "unlinked")]
+                .iter()
+                .map(|(file, name)| entry(&source_hash, file, 1, name))
+                .collect(),
+        }
+        .write(&repo)
+        .unwrap();
+        Covering {
+            name: "target".to_string(),
+            entries: ["first", "second"]
+                .iter()
+                .enumerate()
+                .map(|(index, name)| {
+                    entry(&segment::hash_of("target\n"), "target.md", index + 1, name)
+                })
+                .collect(),
+        }
+        .write(&repo)
+        .unwrap();
+        Connection {
+            name: "map".to_string(),
+            source_covering: "source".to_string(),
+            target_peer: ".".to_string(),
+            target_covering: "target".to_string(),
+            links: [
+                // A hash alias must use the same first-occurrence resolution as
+                // the CLI, rather than attaching to every equal-content entry.
+                (source_hash.as_str(), "@first"),
+                ("@linked", "@second"),
+                ("@broken", "@missing"),
+                ("@missing", "@second"),
+            ]
+            .into_iter()
+            .map(|(a, b)| Link {
+                a: a.to_string(),
+                b: b.to_string(),
+                note: String::new(),
+            })
+            .collect(),
+        }
+        .write(&repo)
+        .unwrap();
+
+        let html = render(&repo, None, Some("map")).unwrap();
+        assert!(html.contains("3 segments · 1 linked · 1 unlinked · 1 broken"));
+        assert!(html.contains("1 segments</button> · 1 linked · 0 unlinked · 0 broken"));
+        assert!(html.contains("1 segments</button> · 0 linked · 1 unlinked · 0 broken"));
+        assert!(html.contains("1 segments</button> · 0 linked · 0 unlinked · 1 broken"));
+        for (index, status) in ["linked", "broken", "unlinked"].iter().enumerate() {
+            let source = opening_span(&html, &format!("data-segid=\"s{index}\" data-file="));
+            let compare = opening_span(&html, &format!("data-cmp-a-id=\"s{index}\""));
+            for tag in [source, compare] {
+                assert!(tag.contains(&format!("data-status=\"{status}\"")));
+            }
+            let mut targets: Vec<_> = compare
+                .split_once("data-cmp-links=\"")
+                .unwrap()
+                .1
+                .split('"')
+                .next()
+                .unwrap()
+                .split_whitespace()
+                .collect();
+            targets.sort();
+            let expected = if index == 0 {
+                vec!["t0-0", "t0-1"]
+            } else {
+                vec![]
+            };
+            assert_eq!(targets, expected);
+        }
+        let target = opening_span(&html, "data-cmp-b-id=\"t0-1\"");
+        assert!(target.contains("data-status=\"broken\""));
+        assert!(target.contains("data-cmp-back=\"s0\""));
+        assert!(target.contains(&esc(
+            "\"source_hash\":\"@missing\",\"source_id\":\"\",\"source_loc\":\"\""
+        )));
+        let target_view = opening_span(&html, "data-tgt-id=\"t0-1\"");
+        assert!(target_view.contains(&esc(
+            "\"source_hash\":\"@missing\",\"source_id\":\"\",\"source_loc\":\"\""
+        )));
+
+        fs::remove_dir_all(repo.root).unwrap();
+    }
+
+    #[test]
     fn duplicate_target_hashes_keep_distinct_navigation_occurrences() {
         let repo = temp_repo("duplicate-targets");
         fs::write(repo.root.join("help.txt"), "status help\n").unwrap();
@@ -1809,7 +2190,7 @@ mod tests {
         .write(&repo)
         .unwrap();
 
-        let html = render(&repo, Some("source"), Some("map")).unwrap();
+        let html = render(&repo, None, Some("map")).unwrap();
 
         assert!(html.contains("class=\"src-seg status-linked zebra-0\""));
         assert!(html.contains("class=\"tgt-block covered cov-linked zebra-0\""));
@@ -1828,7 +2209,7 @@ mod tests {
             2
         );
         assert!(html.contains("data-cmp-links=\"t0-0 t0-1 t0-2\""));
-        assert!(html.contains("3 incoming link(s)"));
+        assert!(html.contains("3 segments</button> · 3 linked · 0 unlinked · 0 broken"));
         for line in 1..=3 {
             let target_id = format!("t0-{}", line - 1);
             assert_eq!(

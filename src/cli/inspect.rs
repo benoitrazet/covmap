@@ -41,11 +41,7 @@ pub(super) fn cmd_status(args: &[String]) -> io::Result<u8> {
                 continue;
             }
         };
-        let st = covering::stats(&c);
-        println!(
-            "covering {}: segments={} lines={}",
-            c.name, st.cardinality, st.total_lines
-        );
+        println!("covering {}: {}", c.name, format_covering_counts(&c, None));
         print_cache_warnings(
             &c.name,
             cache::warm_entries_best_effort(&repo, c.entries.iter()),
@@ -113,16 +109,16 @@ pub(super) fn cmd_status(args: &[String]) -> io::Result<u8> {
                     }
                 }
             }
-            // Coverage: distinct resolving endpoints over covering size, so
-            // the reader sees how much of each side is mapped, not just a
-            // link count (the theory-defined source/target coverage).
-            let (src_cov, src_tot) = coverage(&src, k.links.iter().map(|p| p.a.as_str()));
-            let cov_note = match &tgt {
-                Some(t) => {
-                    let (tc, tt) = coverage(t, k.links.iter().map(|p| p.b.as_str()));
-                    format!("source {src_cov}/{src_tot}, target {tc}/{tt}")
-                }
-                None => format!("source {src_cov}/{src_tot}, target (covering unavailable)"),
+            let source_counts = format_covering_counts(
+                &src,
+                Some(coverage(&src, k.links.iter().map(|p| p.a.as_str())).0),
+            );
+            let target_counts = match &tgt {
+                Some(t) => format_covering_counts(
+                    t,
+                    Some(coverage(t, k.links.iter().map(|p| p.b.as_str())).0),
+                ),
+                None => "(covering unavailable)".to_string(),
             };
             let integrity = if tgt.is_some() {
                 format!("{} broken", source_broken + target_broken)
@@ -130,12 +126,13 @@ pub(super) fn cmd_status(args: &[String]) -> io::Result<u8> {
                 format!("{source_broken} source-broken, target unchecked")
             };
             println!(
-                "  {}: {} : {} links, {} · coverage {}",
+                "  {}  {}  links:{}, {}\n    source: {}\n    target: {}",
                 cn,
                 connection_route(&repo, &k),
                 k.links.len(),
                 integrity,
-                cov_note
+                source_counts,
+                target_counts
             );
         }
     }
@@ -829,34 +826,28 @@ fn connection_lines(repo: &Repo, k: &Connection, all: bool) -> io::Result<Vec<St
         .and_then(|target| Covering::read(&target, &k.target_covering).ok());
     let resolved = resolve_connection_links(&src, tgt.as_ref(), k);
 
-    let (src_cov, src_tot) = coverage(&src, k.links.iter().map(|link| link.a.as_str()));
-    let (tgt_cov, tgt_tot) = match &tgt {
-        Some(t) => coverage(t, k.links.iter().map(|link| link.b.as_str())),
-        None => (0, 0),
+    let source_counts = format_covering_counts(
+        &src,
+        Some(coverage(&src, k.links.iter().map(|link| link.a.as_str())).0),
+    );
+    let target_counts = match &tgt {
+        Some(t) => format_covering_counts(
+            t,
+            Some(coverage(t, k.links.iter().map(|link| link.b.as_str())).0),
+        ),
+        None => "unchecked".to_string(),
     };
 
-    let mut lines = vec![format!(
-        "connection {}   {}",
-        k.name,
-        connection_route(repo, k)
-    )];
-    if tgt.is_some() {
-        lines.push(format!(
-            "  {} links · source {}/{} segments · target {}/{} segments",
-            k.links.len(),
-            src_cov,
-            src_tot,
-            tgt_cov,
-            tgt_tot
-        ));
-    } else {
-        lines.push(format!(
-            "  {} links · source {}/{} segments · target unchecked",
-            k.links.len(),
-            src_cov,
-            src_tot
-        ));
-    }
+    let mut lines = vec![
+        format!(
+            "{}  {}  links:{}",
+            k.name,
+            connection_route(repo, k),
+            k.links.len()
+        ),
+        format!("  source: {source_counts}"),
+        format!("  target: {target_counts}"),
+    ];
 
     if let Some(target) = &tgt {
         let pairs: std::collections::BTreeSet<(String, String)> = resolved
@@ -935,6 +926,18 @@ fn coverage<'a>(c: &Covering, eps: impl Iterator<Item = &'a str>) -> (usize, usi
         }
     }
     (seen.len(), c.entries.len())
+}
+
+fn format_covering_counts(c: &Covering, linked: Option<usize>) -> String {
+    let mut counts = format!(
+        "files:{}, segments:{}",
+        c.covered_files().len(),
+        c.entries.len()
+    );
+    if let Some(linked) = linked {
+        counts.push_str(&format!(", linked:{linked}"));
+    }
+    counts
 }
 
 fn show_link(
@@ -1474,38 +1477,6 @@ pub(super) fn cmd_grep(args: &[String]) -> io::Result<u8> {
     Ok(0)
 }
 
-// ---- diff -----------------------------------------------------------------
-
-pub(super) fn cmd_diff(args: &[String]) -> io::Result<u8> {
-    if args.len() < 2 {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "diff <covering1> <covering2>",
-        ));
-    }
-    let repo = current_repo()?;
-    let c1 = resolve_covering(&repo, &args[0])?;
-    let c2 = resolve_covering(&repo, &args[1])?;
-    let h1 = covering::hashes(&c1);
-    let h2 = covering::hashes(&c2);
-    for h in h1.difference(&h2) {
-        if let Some(e) = covering::entry_by_hash(&c1, h) {
-            println!("- {}\t{}\t{}", h, e.loc(), e.label);
-        }
-    }
-    for h in h2.difference(&h1) {
-        if let Some(e) = covering::entry_by_hash(&c2, h) {
-            println!("+ {}\t{}\t{}", h, e.loc(), e.label);
-        }
-    }
-    for h in h1.intersection(&h2) {
-        if let Some(e) = covering::entry_by_hash(&c1, h) {
-            println!("= {}\t{}\t{}", h, e.loc(), e.label);
-        }
-    }
-    Ok(0)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2030,7 +2001,9 @@ mod tests {
             .unwrap()
             .join("\n");
 
-        assert!(output.contains("target 1/1 segments"));
+        assert!(output.starts_with(
+            "map  main -> target (self-map)  links:3\n  source: files:1, segments:3, linked:3\n  target: files:1, segments:1, linked:1\n"
+        ));
         assert!(output.contains("degree max-out 1, max-in 3"));
         assert_eq!(output.matches("mapped target.txt:1..1").count(), 4);
         assert_eq!(output.matches("fan-in:").count(), 1);
@@ -2192,6 +2165,8 @@ mod tests {
             .join("\n");
 
         assert!(output.contains("degree max-out 2, max-in 1"));
+        assert!(output.contains("  source: files:1, segments:1, linked:1\n"));
+        assert!(output.contains("  target: files:1, segments:2, linked:2\n"));
         assert!(output.contains("fan-out:"));
         assert!(output.contains("2 -> mapped file.txt:1..1"));
         assert!(output.contains("@missing (broken)"));
@@ -2225,7 +2200,7 @@ mod tests {
             .join("\n");
 
         assert!(output.contains("degree unavailable (target covering unavailable)"));
-        assert!(output.contains("target unchecked"));
+        assert!(output.contains("  source: files:1, segments:1, linked:1\n  target: unchecked\n"));
         assert!(output.contains("@target (target unchecked)"));
         assert!(!output.contains("@target (broken)"));
         assert!(!output.contains("degree max-out"));
@@ -2301,6 +2276,13 @@ mod tests {
         assert!(!summary.contains("This long note"));
         assert!(expanded.contains("    This long note must appear as wrapped porcelain"));
         assert!(!expanded.contains("31 links total"));
+        for output in [&summary, &expanded] {
+            assert!(output.starts_with(
+                "map  main -> target (self-map)  links:31\n  source: files:1, segments:31, linked:31\n  target: files:1, segments:1, linked:1\n"
+            ));
+            assert!(!output.contains("31/31"));
+            assert!(!output.contains("1/1"));
+        }
         fs::remove_dir_all(repo.root).unwrap();
     }
 }

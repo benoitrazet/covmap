@@ -89,11 +89,10 @@ const COMMANDS: &[CommandSpec] = &[
     CommandSpec { name: "cover", usage: "[<covering>]", summary: "add selected missing files", detail: "", run: cmd_cover, plumbing: false },
     CommandSpec { name: "rm", usage: "covering <C> | connection <K> | link <K> <A> <B> | iterator <I> | peer <alias>", summary: "delete exactly one identified entity", detail: "", run: cmd_rm, plumbing: false },
     CommandSpec { name: "hydrate", usage: "[<covering>]", summary: "reconstruct missing live objects", detail: "", run: cmd_hydrate, plumbing: false },
-    CommandSpec { name: "status", usage: "[<covering>]", summary: "report cardinality, lines, drift, and broken links", detail: "", run: inspect::cmd_status, plumbing: false },
+    CommandSpec { name: "status", usage: "[<covering>]", summary: "report files, segments, drift, and connection participation/integrity", detail: "", run: inspect::cmd_status, plumbing: false },
     CommandSpec { name: "show", usage: "<addr> [--content|--content-plain|--no-content] [--all]", summary: "inspect a segment, covering, region, link, or connection", detail: "  focused segments, file/range regions, and links include numbered content by default\n  --no-content selects compact metadata/relationships; --all is connection-summary only", run: inspect::cmd_show, plumbing: false },
     CommandSpec { name: "ls", usage: "[-l] [<covering>] [<region> ...] [--label <l>] [--linked|--unlinked]", summary: "list segments, optionally narrowed to regions", detail: "", run: inspect::cmd_ls, plumbing: false },
     CommandSpec { name: "grep", usage: "[-l] [-c <C>] <pattern>", summary: "list segments whose label or content matches", detail: "", run: inspect::cmd_grep, plumbing: false },
-    CommandSpec { name: "diff", usage: "<C1> <C2>", summary: "list added, removed, and shared segments", detail: "", run: inspect::cmd_diff, plumbing: false },
     CommandSpec { name: "label", usage: "<C>:<addr> <label>", summary: "relabel the addressed segment", detail: "", run: cmd_label, plumbing: false },
     CommandSpec { name: "name", usage: "<C>:<h|@name> <name|->", summary: "set, rename, or clear (-) a segment name", detail: "", run: cmd_name, plumbing: false },
     CommandSpec { name: "annotate", usage: "<C>:<addr> [-m <msg>]... | -", summary: "set, replace, clear (-), or print a segment message", detail: "", run: cmd_annotate, plumbing: false },
@@ -105,7 +104,7 @@ const COMMANDS: &[CommandSpec] = &[
     CommandSpec { name: "peer", usage: "bind <alias> <path> | ls | rename <old> <new>", summary: "manage checkout-local peer bindings", detail: "", run: cmd_peer, plumbing: false },
     CommandSpec { name: "prune", usage: "<K>", summary: "drop links whose endpoints are no longer in their coverings", detail: "", run: cmd_prune, plumbing: false },
     CommandSpec { name: "iter", usage: "[<name> <verb> ...]", summary: "manage ordered, resumable worklists", detail: "  <name> new <C> [--order file|label] [--label <l>]\n  <name> new connection <K> [--order source|target]\n  <name> next/current [--content|--content-plain|--no-content]\n  <name> done/skip [-m <msg>]...\n  <name> choose <addr> | choose <source> <target>\n  <name> rewind [<addr>] | rewind [<source> <target>]\n  <name> peek [--all] [--content|--content-plain|--no-content] | status | finished\n  bare iter lists all iterators; remove with: covmap rm iterator <I>", run: cmd_iter, plumbing: false },
-    CommandSpec { name: "html", usage: "[-o <path>] [--covering <C>] [--connection <K>]", summary: "render a static HTML browser", detail: "  one connection is auto-selected if only one exists", run: cmd_html, plumbing: false },
+    CommandSpec { name: "html", usage: "[-o <path>] [--covering <C> | --connection <K>]", summary: "render a static HTML browser", detail: "  --covering renders a standalone covering; --connection renders its source and target\n  --covering and --connection are mutually exclusive\n  with neither selector, one connection is auto-selected if only one exists\n  no connections: default covering; multiple connections: choose a selector", run: cmd_html, plumbing: false },
     CommandSpec { name: "migrate", usage: "[--recover-covering <legacy>]...", summary: "upgrade .covmap/ format 1/2/3/4 to 5", detail: "", run: crate::migrate::run, plumbing: false },
     CommandSpec { name: "hash-segment", usage: "<file> <a[:col]> <b[:col]> [-w]", summary: "", detail: "", run: cmd_hash_segment, plumbing: true },
     CommandSpec { name: "cat-segment", usage: "<hash>", summary: "", detail: "", run: cmd_cat_segment, plumbing: true },
@@ -2777,14 +2776,9 @@ fn cmd_html(args: &[String]) -> io::Result<u8> {
         Some(p) => PathBuf::from(p),
         None => repo.dot().join("report.html"),
     };
-    // The report renders a single connection at a time, so its Target/Compare
-    // views show one coherent B covering (mixing connections that target
-    // different coverings of the same file is what made the old all-at-once
-    // report confusing). When `--connection` is omitted, resolve it:
-    //   - 0 connections  -> None: List/Source views of the A covering only.
-    //   - exactly 1       -> use it automatically (the unambiguous case).
-    //   - 2 or more       -> error, listing names, requiring `--connection`.
-    if connection.is_none() {
+    // Explicit covering selection is standalone. Auto-select a connection only
+    // when neither selector was supplied; multiple connections are ambiguous.
+    if covering.is_none() && connection.is_none() {
         let all = crate::connection::Connection::list(&repo)?;
         match all.len() {
             0 => {}
@@ -2793,7 +2787,7 @@ fn cmd_html(args: &[String]) -> io::Result<u8> {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidInput,
                     format!(
-                        "html: {} connections exist; pass --connection <K> to choose one:\n  {}",
+                        "html: {} connections exist; pass --connection <K> to choose one, or --covering <C> for a standalone report:\n  {}",
                         all.len(),
                         all.join("\n  ")
                     ),
@@ -2801,11 +2795,7 @@ fn cmd_html(args: &[String]) -> io::Result<u8> {
             }
         }
     }
-    // `--covering`/`--connection` explicitly select what the report shows,
-    // independent of HEAD. Selecting a connection also fixes the source
-    // covering to that connection's source covering (its Target/Compare
-    // views then render the connection's target side), so pointing the
-    // report at a specific map no longer depends on cwd or HEAD.
+    // Validate and render before creating or replacing the output file.
     let html = crate::html::render(&repo, covering.as_deref(), connection.as_deref())?;
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
@@ -2979,23 +2969,10 @@ fn cmd_ls_links(args: &[String]) -> io::Result<u8> {
 
 /// (label, loc) for an endpoint, or empty strings when it does not resolve.
 fn resolve_fields(c: Option<&Covering>, ep: &str) -> (String, String) {
-    let hash = c.and_then(|c| covering::endpoint_to_hash(c, ep));
-    match (c, hash) {
-        (Some(c), Some(h)) => c
-            .entries
-            .iter()
-            .find(|e| e.hash == h)
-            .map(|e| {
-                let l = if e.label.is_empty() {
-                    String::new()
-                } else {
-                    e.label.clone()
-                };
-                (l, e.loc())
-            })
-            .unwrap_or_default(),
-        _ => (String::new(), String::new()),
-    }
+    // Keep the named occurrence: a hash round-trip can select a different entry.
+    c.and_then(|c| covering::endpoint_to_index(c, ep).map(|index| &c.entries[index]))
+        .map(|entry| (entry.label.clone(), entry.loc()))
+        .unwrap_or_default()
 }
 
 fn cmd_rev_parse(args: &[String]) -> io::Result<u8> {
@@ -3236,6 +3213,41 @@ mod tests {
         fs::create_dir_all(repo.coverings_dir()).unwrap();
         fs::create_dir_all(repo.connections_dir()).unwrap();
         fs::write(repo.head_file(), "main\n").unwrap();
+    }
+
+    #[test]
+    fn resolved_link_fields_preserve_named_occurrences_and_missing_endpoint_behavior() {
+        let hash = "1111111111111111";
+        let mut first = named_entry(hash, 1, "first");
+        first.label = "first-label".to_string();
+        let mut second = named_entry(hash, 2, "second");
+        second.label = "second-label".to_string();
+        let mut unlabelled = named_entry("2222222222222222", 3, "unlabelled");
+        unlabelled.label.clear();
+        let covering = Covering {
+            name: "main".to_string(),
+            entries: vec![first, second, unlabelled],
+        };
+
+        for (endpoint, label, location) in [
+            ("@first", "first-label", "file.txt:1..1"),
+            ("@second", "second-label", "file.txt:2..2"),
+            // Bare hashes retain the existing first-occurrence behavior.
+            (hash, "first-label", "file.txt:1..1"),
+            ("@unlabelled", "", "file.txt:3..3"),
+            ("@missing", "", ""),
+            ("3333333333333333", "", ""),
+        ] {
+            assert_eq!(
+                resolve_fields(Some(&covering), endpoint),
+                (label.to_string(), location.to_string()),
+                "endpoint {endpoint}"
+            );
+        }
+        assert_eq!(
+            resolve_fields(None, "@second"),
+            (String::new(), String::new())
+        );
     }
 
     #[test]

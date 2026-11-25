@@ -313,7 +313,10 @@ echo "  same-repository shorthand and lifecycle:"
 ( cd "$WORK/spec" && run connect main main local_preview )
 ( cd "$WORK/spec" && run show local_preview )
 assert "status identifies the temporary connection as a self-map" \
-  bash -c "( cd '$WORK/spec' && '$COVMAP' status ) | grep -qF 'local_preview: main -> main (self-map)'"
+  bash -c "out=\$(cd '$WORK/spec' && '$COVMAP' status)
+  printf '%s\n' \"\$out\" | grep -qxF '  local_preview  main -> main (self-map)  links:0, 0 broken' \
+    && printf '%s\n' \"\$out\" | grep -qxF '    source: files:2, segments:7, linked:0' \
+    && printf '%s\n' \"\$out\" | grep -qxF '    target: files:2, segments:7, linked:0'"
 ( cd "$WORK/spec" && run rm connection local_preview )
 assert "rm connection removed only the temporary ref" \
   test ! -e "$WORK/spec/.covmap/connections/local_preview"
@@ -330,16 +333,15 @@ assert "rename repair restored connection integrity" \
   bash -c "( cd '$WORK/spec' && '$COVMAP' fsck )"
 
 #############################################################################
-hr "10. inspect: show, grep, diff, fsck, status  (REQ15, REQ19, REQ20)"
+hr "10. inspect: show, grep, ls, fsck, status  (REQ15, REQ19, REQ20)"
 #############################################################################
 ( cd "$WORK/spec" && run show queue_links )
 ( cd "$WORK/spec" && run grep capacity )
-# diff two coverings: build a second whole-file covering `alt` and diff
-# it against the refined `main`. Shared segments print with `=`, segments
-# only in one side with `-` / `+`.
+# Inspect a second whole-file covering `alt`; later steps use it for
+# a filtered iterator and covering removal.
 ( cd "$WORK/spec" && run cover alt )
 ( cd "$WORK/spec" && run status alt )
-( cd "$WORK/spec" && run diff main alt )
+( cd "$WORK/spec" && run ls alt )
 assert "alt uses the repository include and covers both source files" \
   bash -c "
     out=\$(cd '$WORK/spec' && '$COVMAP' ls alt)
@@ -372,9 +374,12 @@ assert "multi-region ls returns both files once in covering order" bash -c "
     && [[ \$(printf '%s\n' \"\$out\" | grep -c 'queue.md') -eq 2 ]] \
     && ! printf '%s\n' \"\$out\" | grep -q 'queue.md:1..4'"
 
-# `show <connection>` now resolves endpoints and reports coverage.
-assert "show queue_links reports coverage" bash -c "
-  ( cd '$WORK/spec' && '$COVMAP' show queue_links ) | grep -q 'coverage\|segments'"
+# `show <connection>` resolves endpoints and reports named participation counts.
+assert "show queue_links reports counts on separate side rows" bash -c "
+  out=\$(cd '$WORK/spec' && '$COVMAP' show queue_links)
+  printf '%s\n' \"\$out\" | grep -qxF 'queue_links  main -> impl:main  links:3' \
+    && printf '%s\n' \"\$out\" | grep -qxF '  source: files:2, segments:7, linked:3' \
+    && printf '%s\n' \"\$out\" | grep -qxF '  target: files:1, segments:1, linked:1'"
 assert "show queue_links reports the resolved fan-in hub" bash -c "
   out=\$(cd '$WORK/spec' && '$COVMAP' show queue_links)
   printf '%s\n' \"\$out\" | grep -q 'degree max-out 1, max-in 3' \
@@ -389,11 +394,14 @@ assert "ls-links --resolve keeps the long note on one TAB record" bash -c "
   out=\$(cd '$WORK/spec' && '$COVMAP' ls-links --resolve queue_links)
   [[ \$(printf '%s\n' \"\$out\" | wc -l | tr -d ' ') -eq 3 ]] \
     && printf '%s\n' \"\$out\" | grep -qF \"$DEQUEUE_PLUMBING\""
-# `status` surfaces per-connection coverage.
-assert "status reports connection coverage" bash -c "
-  ( cd '$WORK/spec' && '$COVMAP' status ) | grep -q 'coverage'"
+# `status` keeps the same counts on separate source/target rows.
+assert "status reports named connection counts" bash -c "
+  out=\$(cd '$WORK/spec' && '$COVMAP' status)
+  printf '%s\n' \"\$out\" | grep -qxF '  queue_links  main -> impl:main  links:3, 0 broken' \
+    && printf '%s\n' \"\$out\" | grep -qxF '    source: files:2, segments:7, linked:3' \
+    && printf '%s\n' \"\$out\" | grep -qxF '    target: files:1, segments:1, linked:1'"
 assert "status remains terse and omits degree detail" bash -c "
-  ! ( cd '$WORK/spec' && '$COVMAP' status ) | grep -q 'degree'"
+  ! ( cd '$WORK/spec' && '$COVMAP' status ) | grep 'degree' >/dev/null"
 # region show resolves the mapping (the enqueue op maps to the impl).
 assert "region show resolves a link to its target loc" bash -c "
   ( cd '$WORK/spec' && '$COVMAP' show main:queue.md ) | grep -q '\->'"
@@ -604,9 +612,9 @@ echo "  (note: queue_links still shows 0 broken — the link is by @name)"
 ( cd "$WORK/spec" && run status main )
 
 assert "after recut: drift clean" \
-  bash -c "( cd '$WORK/spec' && '$COVMAP' status main | grep -q 'drift: clean' )"
+  bash -c "( cd '$WORK/spec' && '$COVMAP' status main | grep 'drift: clean' >/dev/null )"
 assert "queue_links still 3 links, 0 broken" \
-  bash -c "( cd '$WORK/spec' && '$COVMAP' status main | grep -qE 'queue_links: .*: 3 links, 0 broken' )"
+  bash -c "( cd '$WORK/spec' && '$COVMAP' status main | grep -E '^  queue_links  .*  links:3, 0 broken$' >/dev/null )"
 
 #############################################################################
 hr "13. T6-style drift: insert lines, diff-remap re-fits boundaries  (REQ13)"
@@ -622,9 +630,9 @@ diff "$FILES/queue.reworded.md" "$FILES/queue.inserted.md" | sed 's/^/    /' || 
 ( cd "$WORK/spec" && run status main )
 
 assert "after remap: drift clean" \
-  bash -c "( cd '$WORK/spec' && '$COVMAP' status main | grep -q 'drift: clean' )"
+  bash -c "( cd '$WORK/spec' && '$COVMAP' status main | grep 'drift: clean' >/dev/null )"
 assert "after remap: still 3 links, 0 broken" \
-  bash -c "( cd '$WORK/spec' && '$COVMAP' status main | grep -qE 'queue_links: .*: 3 links, 0 broken' )"
+  bash -c "( cd '$WORK/spec' && '$COVMAP' status main | grep -E '^  queue_links  .*  links:3, 0 broken$' >/dev/null )"
 
 #############################################################################
 hr "14. T7-style drift: move a section, fingerprint proposes its new home"
@@ -644,7 +652,7 @@ echo "  (recut --remap leaves the file untouched and PROPOSES a location:)"
 assert "the moved @enqueue-op segment is proposed, not silently re-fit" \
   bash -c "( cd '$WORK/spec' && '$COVMAP' recut --remap 2>&1 | grep -q '@enqueue-op' )"
 assert "remap left the covering unmutated for the moved file (still drifted)" \
-  bash -c "( cd '$WORK/spec' && '$COVMAP' status main | grep -q 'file(s) edited' )"
+  bash -c "( cd '$WORK/spec' && '$COVMAP' status main | grep 'file(s) edited' >/dev/null )"
 
 #############################################################################
 hr "15. prune: drop a genuinely broken link  (REQ14)"
@@ -663,6 +671,12 @@ hr "16. render the HTML report  (REQ20)"
 echo "  open: $WORK/spec/.covmap/report.html"
 assert "HTML source, target, and compare views include file line numbers" \
   bash -c "test \"\$(grep -o 'class=\\\"line-number\\\"' '$WORK/spec/.covmap/report.html' | wc -l | tr -d ' ')\" -ge 3"
+( cd "$WORK/spec" && run html --covering main -o .covmap/covering-report.html )
+assert "explicit covering exports no connections" \
+  grep -qF "0 connection(s)" "$WORK/spec/.covmap/covering-report.html"
+( cd "$WORK/spec" && run html --connection queue_links -o .covmap/connection-report.html )
+assert "explicit connection produces the same report as automatic selection" \
+  cmp -s "$WORK/spec/.covmap/report.html" "$WORK/spec/.covmap/connection-report.html"
 
 #############################################################################
 hr "Done"
