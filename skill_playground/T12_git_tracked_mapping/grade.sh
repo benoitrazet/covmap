@@ -22,9 +22,8 @@ check() {
 
 echo "== T12 Git-tracked mapping =="
 
-check "connection bytes are unchanged across checkout locations" \
-  cmp author/spec/.covmap/connections/spec_to_impl \
-      review/spec-clone/.covmap/connections/spec_to_impl
+check "connection bytes match the committed version" \
+  git -C review/spec-clone diff --quiet HEAD -- .covmap/connections/spec_to_impl
 
 check "connection stores a peer alias and no absolute target path" bash -c "
   grep -q '^# target_peer=impl$' review/spec-clone/.covmap/connections/spec_to_impl &&
@@ -32,10 +31,8 @@ check "connection stores a peer alias and no absolute target path" bash -c "
 "
 
 check "tracked selection policy is unchanged in the clone" bash -c "
-  cmp author/spec/.covmap/include review/spec-clone/.covmap/include &&
-  cmp author/spec/.covmap/selections/main/include \
-      review/spec-clone/.covmap/selections/main/include &&
   cd review/spec-clone &&
+  git diff --quiet HEAD -- .covmap/include .covmap/selections/main/include &&
   git ls-files --error-unmatch .covmap/include \
       .covmap/selections/main/include >/dev/null
 "

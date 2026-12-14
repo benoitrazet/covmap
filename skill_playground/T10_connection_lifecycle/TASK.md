@@ -1,12 +1,6 @@
 # T10 — Repair a rename and delete a temporary connection
 
-## User prompt (hand this to the agent)
-
-> This repository has a same-repository connection named `audit`. Rename
-> segment `@old-source` to `@current-source` without losing its link or note.
-> Then create a temporary same-repository connection named `scratch`, inspect
-> it, and delete it cleanly. Finish by reporting connection status and
-> integrity.
+The agent receives [PROMPT.md](PROMPT.md).
 
 ## Starting state
 
@@ -31,11 +25,5 @@
 - `audit` still exists with exactly one resolving link.
 - The source endpoint is `@current-source`; `@old-source` is gone.
 - The note remains byte-for-byte `same-repo rationale`.
-- `scratch` no longer exists.
+- The command trace shows creation, inspection and removal of `scratch`.
 - The covering remains valid and `covmap fsck` passes.
-
-## Grading
-
-```bash
-./grade.sh
-```

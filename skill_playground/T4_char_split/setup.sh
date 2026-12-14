@@ -13,7 +13,7 @@ set -euo pipefail
 ( cd spec && "$COVMAP_BIN" label main:buffer.md:5 Capacity ) >/dev/null
 ( cd spec && "$COVMAP_BIN" label main:buffer.md:9 Push     ) >/dev/null
 
-( cd spec && "$COVMAP_BIN" connect main "$(pwd)/../impl_rs:main" buffer_links ) >/dev/null
+( cd spec && "$COVMAP_BIN" peer bind impl ../impl_rs && "$COVMAP_BIN" connect main impl:main buffer_links ) >/dev/null
 
 echo "Setup done. spec/buffer.md is split into preamble / Capacity / Push;"
 echo "buffer_links is an empty connection from spec/main to impl_rs/main."

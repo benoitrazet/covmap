@@ -1,13 +1,6 @@
 # T12 - Restore a Git-tracked mapping in a different checkout layout
 
-## User prompt (hand this to the agent)
-
-> The specification and implementation were cloned into `review/`, at paths
-> different from the author's checkouts. The committed covmap connection must
-> not be edited. From `review/spec-clone`, inspect the required peers, verify
-> and hydrate the local covering offline, bind the existing `impl` alias to
-> `../deps/implementation`, then run full integrity verification. Confirm that
-> the connection still resolves and that Git remains clean.
+The agent receives [PROMPT.md](PROMPT.md).
 
 ## Starting state
 
@@ -48,9 +41,3 @@ it must not rewrite the committed connection or selection policy.
 - The local covering cache was hydrated.
 - `.covmap/local/peers` resolves `impl` to the review implementation clone.
 - Neither the cache nor peer binding is tracked, and `git status` is clean.
-
-## Grading
-
-```bash
-./grade.sh
-```

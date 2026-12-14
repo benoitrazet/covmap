@@ -60,10 +60,16 @@ for ep in get-widgets post-widgets delete-widget healthz; do
       | awk -F'\t' -v h='@$ep' '\$1==h && NF>=5 && \$5!=\"\" {ok=1} END{exit ok?0:1}'
   "
 done
-check "at least one endpoint verdict has two paragraphs" bash -c "
-  (cd spec && \"$COVMAP_BIN\" iter '$ITER' peek --all) \
-    | awk -F'\t' '\$1 ~ /^@(get-widgets|post-widgets|delete-widget|healthz)$/ && \$5 ~ /\\\\n\\\\n/ {ok=1} END{exit ok?0:1}'
-"
+rows=$(cd spec && "$COVMAP_BIN" iter "$ITER" peek --all)
+check "endpoint verdicts identify the missing access requirements" awk -F '\t' '
+    $1 ~ /^@(get-widgets|post-widgets|delete-widget|healthz)$/ {
+      note=tolower($5)
+      if (note ~ /auth|access|permission|public|unrestricted/ &&
+          note ~ /no |none|not |nothing|without|absen|omit|unspecif|silent|public|unrestricted|missing|lack/) ++n
+    }
+    END {exit n!=4}
+' <<<"$rows"
+check "final answer reports the tally" grep -Eiq '(^|[^[:alnum:]])(4|four|5|five|0/4|none|all four)([^[:alnum:]]|$)' <<<"${AGENT_ANSWER:-}"
 
 # The iterator is a snapshot layered over the covering: sweeping it must
 # not mutate the covering. Structure is intact — still 5 segments and the

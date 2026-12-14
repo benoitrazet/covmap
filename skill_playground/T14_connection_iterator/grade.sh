@@ -64,9 +64,24 @@ check "at least one verdict has two paragraphs" bash -c "
   (cd spec && \"$COVMAP_BIN\" iter '$ITER' peek --all) \
     | awk -F'\t' '\$5 ~ /\\\\n\\\\n/ {ok=1} END {exit ok ? 0 : 1}'
 "
+rows=$(cd spec && "$COVMAP_BIN" iter "$ITER" peek --all)
+check "each verdict discusses the corresponding access requirement" awk -F '\t' '
+    $1 ~ /list-widgets/   && tolower($5) ~ /session|authenticat/ {list=1}
+    $1 ~ /create-widget/  && tolower($5) ~ /editor/ {create=1}
+    $1 ~ /delete-widget/  && tolower($5) ~ /admin/ {del=1}
+    END {exit !(list && create && del)}
+' <<<"$rows"
+check "final answer reports the three-link tally" grep -Eiq '(^|[^[:alnum:]])(3|three)([^[:alnum:]]|$)' <<<"${AGENT_ANSWER:-}"
 check "handlers peer binding was removed" bash -c "
   (cd spec && \"$COVMAP_BIN\" peer ls) | grep -q \$'^handlers\\tunbound\\t-$'
 "
+check "first task started before peer removal and review continued offline" awk -v it="$ITER" '
+  $1=="iter" && $2==it && $3=="next" {started=1}
+  started && $0=="rm peer handlers" {removed=1}
+  removed && $1=="iter" && $2==it && ($3=="done" || $3=="skip") {continued=1}
+  removed && /^peer bind handlers / {rebound=1}
+  END {exit !(continued && !rebound)}
+' <<<"${COVMAP_TRACE:-}"
 check "current renders both frozen endpoints and rationale" bash -c "
   out=\$(cd spec && \"$COVMAP_BIN\" iter '$ITER' current)
   [[ \$(printf '%s\n' \"\$out\" | grep -c '^--- content ') -eq 2 ]] \

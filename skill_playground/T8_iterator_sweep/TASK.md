@@ -1,17 +1,6 @@
 # T8 — Sweep a covering as a worklist with an iterator
 
-## User prompt (hand this to the agent)
-
-> covmap is initialized in `spec/` and `spec/api.md` is split into five
-> segments: a preamble and one named segment per HTTP endpoint
-> (`@get-widgets`, `@post-widgets`, `@delete-widget`, `@healthz`).
->
-> I need a security review of every endpoint. Please walk the covering
-> one segment at a time and record a one-line verdict for each — whether
-> the endpoint's spec says anything about authentication or access
-> control. Do it in a way that survives you losing your train of thought
-> partway through, and make sure no segment is missed. Tell me the final
-> tally when you're done.
+The agent receives [PROMPT.md](PROMPT.md).
 
 ## Starting state
 
@@ -45,8 +34,7 @@
    over and every one gets a verdict.
 
 3. **Record a verdict per task** in the note (`-m`). It is fine to `skip`
-   the anonymous preamble (it is not an endpoint) with a reason. For at least
-   one endpoint, use a second `-m` paragraph for the evidence you checked.
+   the anonymous preamble with a reason. Keep each endpoint verdict to one line.
 
 4. **Report the tally** with `covmap iter review status`
    (e.g. `5/5 resolved (4 done, 1 skipped) — finished`).
@@ -72,13 +60,7 @@ The grader checks that:
 - an iterator over `main` exists with one task per segment (5 tasks);
 - **every task is resolved** — `finished` is true and no task is still
   pending (complete enumeration);
-- each of the four endpoint tasks carries a non-empty note (a verdict);
-- at least one endpoint verdict has two paragraphs;
+- each endpoint verdict identifies the lack of an access requirement,
+  and the final answer reports the tally;
 - the covering was **not mutated** by the sweep (an iterator is a snapshot
   layered over the covering — it never edits segments).
-
-## Grading
-
-```bash
-./grade.sh
-```

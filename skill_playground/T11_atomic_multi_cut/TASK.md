@@ -1,16 +1,6 @@
 # T11 - Refine a file with one atomic multi-cut
 
-## User prompt (hand this to the agent)
-
-> covmap is initialized and `spec/service.md` is still one whole-file
-> segment, but its reconstructible object cache has been cleared. Verify that
-> the clean covering is still sound, observe that normal inspection warms its
-> live object, confirm hydration is idempotent, then refine it
-> into a preamble plus one segment for each `##` section. Insert all section
-> boundaries atomically in one `split` command, even though I am giving you the
-> heading lines out of order: 18, 5, 14, 9. Then label the resulting segments
-> `preamble`, `Parse`, `Validate`, `Execute`, and `Report`. Finish by reporting
-> status and integrity.
+The agent receives [PROMPT.md](PROMPT.md).
 
 ## Starting state
 
@@ -68,9 +58,3 @@ pass labels as `split` operands.
 - Missing cache state was recovered by checked inspection and confirmed with
   idempotent `hydrate`, without changing the covering ref.
 - The repository remains format v5 and `covmap fsck` passes.
-
-## Grading
-
-```bash
-./grade.sh
-```

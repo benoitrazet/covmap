@@ -1,11 +1,6 @@
 # T13 — Remove a covering without orphaning dependencies
 
-## User prompt (hand this to the agent)
-
-> The temporary covering `retire` is no longer needed. Remove it using covmap,
-> but do not damage the default `main` covering, shared content, or the
-> covering-specific selection policy. Inspect and resolve anything that
-> safely blocks removal, then finish with an integrity check.
+The agent receives [PROMPT.md](PROMPT.md).
 
 ## Starting state
 
@@ -40,9 +35,3 @@ Do not edit `.covmap/coverings`, `.covmap/connections`, or
 - Covering `main`, `HEAD`, and the shared content remain usable.
 - `.covmap/selections/retire/include` remains byte-for-byte unchanged.
 - `covmap fsck` passes.
-
-## Grading
-
-```bash
-./grade.sh
-```

@@ -17,20 +17,14 @@ check() {
 
 echo "== T2 link =="
 check "queue_links exists"           test -f spec/.covmap/connections/queue_links
-check "exactly 3 links"              bash -c "[[ \$( ( cd spec && \"$COVMAP_BIN\" ls-links queue_links | wc -l ) ) -eq 3 ]]"
-# Single impl hash
-IMPL_H=$(cd impl_rs && "$COVMAP_BIN" ls-segments)
-check "all links reference impl hash" bash -c "
-  count=\$( ( cd spec && \"$COVMAP_BIN\" ls-links queue_links | awk '{print \$2}' | grep -c '^${IMPL_H}\$' ) )
-  [[ \$count -eq 3 ]]
-"
-check "every link carries a note" bash -c "
-  ( cd spec && \"$COVMAP_BIN\" ls-links queue_links ) \
-    | awk -F'\t' 'NF >= 3 && \$3 != \"\" {noted++} END {exit noted == 3 ? 0 : 1}'
-"
-check "at least one note has two paragraphs" bash -c "
-  ( cd spec && \"$COVMAP_BIN\" ls-links queue_links ) | grep -qF '\\n\\n'
-"
+# Resolved locations work for both named and hash endpoints.
+links=$(cd spec && "$COVMAP_BIN" ls-links --resolve queue_links) || links=""
+check "the three headings link to the implementation" awk -F '\t' '
+  $4 == "queue.rs:1..12" {seen[$2]++}
+  END {exit !(NR==3 && seen["queue.md:5..8"] && seen["queue.md:9..13"] && seen["queue.md:14..16"])}
+' <<<"$links"
+check "every link carries a note" awk -F '\t' '$5 !~ /[^[:space:]]/ {exit 1}' <<<"$links"
+check "at least one note has two paragraphs" grep -qF '\n\n' <<<"$links"
 check "fsck passes (spec)"           bash -c "cd spec && \"$COVMAP_BIN\" fsck"
 check "fsck passes (impl)"           bash -c "cd impl_rs && \"$COVMAP_BIN\" fsck"
 

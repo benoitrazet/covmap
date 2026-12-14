@@ -22,6 +22,12 @@ check() {
 echo "== T10 connection lifecycle =="
 check "audit connection remains" test -f .covmap/connections/audit
 check "scratch connection was deleted" test ! -e .covmap/connections/scratch
+check "agent created, inspected and removed scratch in sequence" awk '
+  /^connect .* scratch$/ {created=1}
+  created && (/^(show|ls-links) scratch( |$)/ || /^status( |$)/) {inspected=1}
+  inspected && $0 == "rm connection scratch" {removed=1}
+  END {exit !removed}
+' <<<"${COVMAP_TRACE:-}"
 check "source segment has its new name" \
   bash -c "'$COVMAP_BIN' ls -l main | awk -F '\t' '\$5==\"@current-source\"{found=1} END{exit !found}'"
 check "old source name is absent" \

@@ -1,16 +1,6 @@
 # T7 — Relocate a moved segment from a fingerprint proposal
 
-## User prompt (hand this to the agent)
-
-> covmap is set up in `spec/` and `impl_rs/`. `spec/policy.md` is split
-> into preamble / Audit / User / Backups; the Audit logs section is a
-> named segment `@audit-retention` linked to the implementation through
-> `policy_links`.
->
-> I reorganized the doc and moved the whole "Audit logs" section to the
-> bottom of the file. Figure out where that section went and get the
-> covering back in sync, keeping the link to the implementation. Report
-> status when done.
+The agent receives [PROMPT.md](PROMPT.md).
 
 ## Starting state
 
@@ -54,17 +44,5 @@ covmap never relinks on a fuzzy match by itself.
 
 ## Success criteria (graded)
 
-The grader runs `covmap recut --remap` itself and checks that:
-
-- it reports an **unresolved** segment and prints a fingerprint proposal
-  naming `@audit-retention`, pointing at the moved segment, with a match
-  percentage;
-- the covering ref was **not mutated** by the remap (propose-only);
-- the `@audit-retention` segment and its `policy_links` link are still
-  present (nothing was dropped).
-
-## Grading
-
-```bash
-./grade.sh
-```
+The grader checks that the moved audit section is named at its new location,
+the original link and rationale resolve, and the final covering is clean.

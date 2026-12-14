@@ -1,16 +1,6 @@
 # T6 — Absorb a boundary-moving edit with diff-remap
 
-## User prompt (hand this to the agent)
-
-> covmap is set up in `spec/` and `impl_rs/`. `spec/api.md` is split
-> into preamble / Create / Read / Delete; the Read and Delete sections
-> are named segments (`@read-ep`, `@delete-ep`) linked to the
-> implementation through `api_links`.
->
-> I expanded the Create section by a couple of lines, which pushed Read
-> and Delete down. Bring the covering back in sync with the file —
-> without re-cutting every section by hand and without breaking the
-> links. Report status when done.
+The agent receives [PROMPT.md](PROMPT.md).
 
 ## Starting state
 
@@ -59,9 +49,3 @@ regions of the file (the common, localized case).
   shift (it followed the insertion rather than staying at the old lines).
 - Reconstructing the file from the covering reproduces `api.md`
   byte-for-byte.
-
-## Grading
-
-```bash
-./grade.sh
-```

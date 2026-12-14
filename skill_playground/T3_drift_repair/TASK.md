@@ -1,11 +1,6 @@
 # T3 — Repair drift after a spec edit
 
-## User prompt (hand this to the agent)
-
-> The cache spec was edited under `## Put` (an LRU clarification was
-> appended). The file's bytes have changed but the line boundaries
-> are intact. The implementation still satisfies the new spec —
-> recover the connection so it is healthy again.
+The agent receives [PROMPT.md](PROMPT.md).
 
 ## Starting state
 
@@ -34,12 +29,6 @@
 
 ## Success criteria (graded)
 
-- `cache_links` has exactly 3 links.
+- The edited covering is clean and Get, Put and Size each map to the implementation.
 - `covmap fsck --broken-links` from `spec/` produces no output.
 - `covmap status` from `spec/` shows `0 broken` for `cache_links`.
-
-## Grading
-
-```bash
-./grade.sh
-```

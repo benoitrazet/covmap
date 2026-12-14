@@ -1,19 +1,6 @@
 # T4 — Isolate an inline clause with a character-level split
 
-## User prompt (hand this to the agent)
-
-> covmap is already initialized in `spec/` and `impl_rs/`, and
-> `spec/buffer.md` is split into three segments: a preamble, the
-> `## Capacity` section, and the `## Push` section. An empty
-> connection `buffer_links` from `spec/main` to `impl_rs/main` is set
-> up.
->
-> Inside the Capacity section, one sentence is the normative
-> requirement that the implementation actually relies on: *"It must be
-> a power of two so that the implementation can mask indices instead
-> of taking a modulus."* Please make that exact sentence its own
-> segment, then link it to the implementation segment that realizes
-> it. Report status when done.
+The agent receives [PROMPT.md](PROMPT.md).
 
 ## Starting state
 
@@ -63,11 +50,5 @@
   (proving a real character-level boundary was made).
 - Exactly one segment's content equals the normative clause
   (ignoring trailing whitespace).
-- That clause segment is linked to the `impl_rs` segment in
-  `buffer_links`.
-
-## Grading
-
-```bash
-./grade.sh
-```
+- That clause segment is linked through `buffer_links` to the implementation
+  segment containing the capacity assertion. Names and hashes both count.
