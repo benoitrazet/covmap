@@ -15,6 +15,7 @@ smoke_test/_out/
 
 # Skill playground per-run scratch
 skill_playground/_runs/
+skill_playground/__pycache__/
 
 # Tutorial scratch workspace
 tutorial/_work/

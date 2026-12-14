@@ -487,7 +487,10 @@ a small fixture in a temporary directory.
 agents (Claude Code's skill mechanism reads its frontmatter, but the
 content is plain Markdown). The
 [`skill_playground/`](skill_playground/README.md) directory has
-fixture-based tasks for evaluating how well an agent drives covmap.
+14 tasks for measuring how the skill changes an Inspect AI agent’s pass
+rate and token use. Try `uv run skill_playground/run.py --check --compare T1`
+with Docker and a local mock agent. The playground guide covers live
+multi-model comparisons and [historical results](skill_playground/BASELINE.md).
 
 ## Contributing / evolving covmap
 
