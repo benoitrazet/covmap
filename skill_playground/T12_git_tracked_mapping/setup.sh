@@ -44,5 +44,6 @@ cp impl.rs author/impl/impl.rs
 
 git clone -q author/spec review/spec-clone
 git clone -q author/impl review/deps/implementation
+rm -rf author spec.md impl.rs
 
 echo "Setup done. Work from review/spec-clone; its cache and peer binding are absent."

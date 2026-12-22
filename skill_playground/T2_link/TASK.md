@@ -1,13 +1,6 @@
 # T2 — Link spec headings to the implementation
 
-## User prompt (hand this to the agent)
-
-> covmap is already initialized in `spec/` and `impl_rs/`. The spec
-> covering `main` has been refined so each `##` heading (Enqueue,
-> Dequeue, Length) is its own segment. An empty connection
-> `queue_links` from `spec/main` to `impl_rs/main` is set up.
-> Please link each `##` heading segment to the implementation
-> segment that realizes it, then report status.
+The agent receives [PROMPT.md](PROMPT.md).
 
 ## Starting state
 
@@ -33,12 +26,6 @@
 ## Success criteria (graded)
 
 - `queue_links` has exactly 3 links.
-- All three links reference the single impl_rs hash on the right.
+- All three links reference the single implementation segment on the right.
 - Every link has a note, and at least one note has two paragraphs.
 - `covmap fsck` passes in both directories.
-
-## Grading
-
-```bash
-./grade.sh
-```

@@ -1,15 +1,6 @@
 # T14 — Review a connection as a frozen worklist
 
-## User prompt
-
-> The `spec/` repository has an external connection named `routes`. It maps
-> three API requirements to handlers in `impl/`. Review every mapping claim.
-> For each link, compare both endpoint contents with the stored rationale and
-> record a verdict.
->
-> Use a durable connection iterator. After starting the first task, remove the
-> `handlers` peer binding and finish from the frozen plan. Do not rebind it.
-> Record two paragraphs for at least one verdict. Report the final tally.
+The agent receives [PROMPT.md](PROMPT.md).
 
 ## Starting state
 
@@ -40,14 +31,10 @@ the connection. The verdict belongs only to this review.
 ## Success criteria
 
 - One connection iterator contains exactly three link tasks.
-- Every task is resolved and carries a verdict.
+- Every task is resolved and carries a verdict about its access requirement.
+- The trace shows the first task starting before peer removal and work
+  continuing without rebinding. The final answer gives the link tally.
 - At least one verdict has two paragraphs.
 - Frozen rationale remains present.
 - `current` renders two content blocks after peer removal.
 - The connection and both coverings remain unchanged.
-
-## Grading
-
-```bash
-./grade.sh
-```

@@ -1,0 +1,16 @@
+services:
+  default:
+    build:
+      context: ..
+      target: playground
+      args:
+        RUST_VERSION: "1.92.0"
+    image: covmap-playground:local
+    network_mode: none
+    init: true
+    # Stops the container even if the host never tears it down. run.py sets twice --seconds.
+    command: ["sleep", "${COVMAP_PLAYGROUND_LIFETIME:-240}"]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 512m
+    pids_limit: 128

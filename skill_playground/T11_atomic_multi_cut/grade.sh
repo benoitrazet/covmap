@@ -25,6 +25,17 @@ check() {
 
 echo "== T11 atomic multi-cut =="
 
+check "agent inspected and hydrated the cache before splitting" awk '
+  /^(status|show|ls)( |$)/ {inspected=1}
+  inspected && (/^hydrate( |$)/ || /^fsck .*--hydrate/) {hydrated=1}
+  $1=="split" && hydrated {verified=1}
+  END {exit !verified}
+' <<<"${COVMAP_TRACE:-}"
+check "all four boundaries were applied in one successful split" awk '
+  $1=="split" {splits++; if (NF==6) atomic=1}
+  END {exit !(splits==1 && atomic)}
+' <<<"${COVMAP_TRACE:-}"
+
 check "covering has the five exact ranges in file order" bash -c "
   cd spec
   actual=\$(\"$COVMAP_BIN\" ls-segments -l main |

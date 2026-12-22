@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Covmap · Benchmark trade-offs</title>
+<style>
+body {margin:24px auto 48px;padding:0 20px;max-width:1150px;color:#142c44;font:15px/1.45 system-ui}
+h1,h2 {line-height:1.2;margin:8px 0}
+small {font-weight:650;letter-spacing:.08em;color:#50667a}
+a {color:#2259cf}
+header,nav,form,.summary {display:flex;flex-wrap:wrap;align-items:center;gap:8px 18px}
+header {justify-content:space-between}
+nav {gap:6px;margin-top:18px}
+button,select {font:inherit;font-weight:600;background:white;border:1px solid #c6d3df;
+ padding:6px 12px;border-radius:6px;color:inherit;cursor:pointer}
+button[aria-pressed=true] {background:#142c44;color:white;border-color:#142c44}
+form {margin-top:12px;font-size:14px}
+label {cursor:pointer;white-space:nowrap}
+input {accent-color:currentColor;vertical-align:middle;margin:0 5px 2px 0}
+#conditions {display:flex;gap:14px;font-weight:650}
+#conditions.global input,form[hidden] {display:none}
+#conditions.global label {cursor:default}
+#chart {height:clamp(465px,66vh,740px)}
+#hint, p {color:#50667a;margin:9px 0;font-size:14px}
+#hint {min-height:20px}
+section {border-top:1px solid #dce5ee;padding-top:14px;margin-top:22px}
+.summary {gap:12px;margin:14px 0}
+.summary div {flex:1;min-width:210px;padding:10px 14px;border-left:4px solid;background:#f5f8fb}
+.summary b {font-size:19px}
+.summary span {display:block;color:#344b60;font-size:14px}
+img {width:100%}
+.annotation-scene {pointer-events:none}
+</style>
+<header><small>COVMAP &nbsp; / &nbsp; DOCUMENTATION BENCHMARK</small>
+<a href="#overview">Compare all $models models ↓</a></header>
+<h1>How much does documentation help?</h1>
+<div>$attempts attempts · 14 tasks · 5 attempts per task and condition · $matched models with all three conditions</div>
+<nav aria-label="Chart">
+<button value="size" aria-pressed="true">3D · Model size</button>
+<button value="tokens" aria-pressed="false">Success vs tokens</button>
+<button value="parameters" aria-pressed="false">Success vs size</button>
+<button value="gains" aria-pressed="false">Gain over Bare</button>
+</nav>
+<form id="options">
+<select id="scope" aria-label="Frontier">
+<option value="">By condition</option><option value="Global">Global · all runs</option>
+</select>
+<div id="conditions">
+<label style="color:$Bare"><input type="checkbox" checked value="Bare">Bare</label>
+<label style="color:$Tutorial"><input type="checkbox" checked value="Tutorial">Tutorial</label>
+<label style="color:$Skill"><input type="checkbox" checked value="Skill">Skill</label>
+</div>
+<label><input type="checkbox" checked id="guides"><span id="guideText">Smooth surface</span></label>
+<label><input type="checkbox" id="links">Link to Bare</label>
+<label id="labelsOption"><input type="checkbox" id="labels">Label diamonds</label>
+</form>
+<p id="hint" aria-live="polite"></p>
+<div id="chart"></div>
+<p id="key"></p>
+<section id="overview">
+<h2>Same $matched models, same tasks</h2>
+<div class="summary">$summary</div>
+<p>The earlier models have Bare and Skill results only. Compare conditions within each model.
+Reasoning settings, harness versions and host load varied across batches.</p>
+<img src="data:image/png;base64,$image" alt="Model size, success rate and mean tokens per attempt by condition">
+</section>
+<script>$plotly</script>
+<script>
+const charts = $charts;
+const get = id => document.getElementById(id);
+const plot = get("chart");
+const filters = [...document.querySelectorAll("#conditions input")];
+const buttons = document.querySelectorAll("nav button");
+let view = "size";
+
+
+function placeLabels(plot) {
+  const labels = [...plot.querySelectorAll(".annotation-scene")];
+  for (const label of labels) label.style.translate = "";
+  const rects = labels.map(label => label.getBoundingClientRect());
+  // Marker centers sit 17 pixels below the original label centers.
+  const used = rects.map(r => new DOMRect(r.x+r.width/2-6, r.y+r.height/2+11, 12, 12));
+  for (const [i, label] of labels.entries()) {
+    const rect = rects[i];
+    const side = rect.width / 2 + 10;
+    label.style.visibility = "hidden";
+    for (const [dx, dy] of [[0,0], [0,34], [side,17], [-side,17]]) {
+      const box = new DOMRect(rect.x+dx, rect.y+dy, rect.width, rect.height);
+      if (used.some(b => b.left < box.right && box.left < b.right &&
+                         b.top < box.bottom && box.top < b.bottom)) continue;
+      label.style.translate = dx + "px " + dy + "px";
+      label.style.visibility = "visible";
+      used.push(box);
+      break;
+    }
+  }
+}
+
+function render() {
+  const gains = view === "gains";
+  const spatial = view === "size";
+  const scope = gains ? "" : get("scope").value;
+  // Plotly can update the layout during interaction. Keep the source views intact.
+  const {data, layout} = structuredClone(charts[view + scope]);
+  const selected = filters.filter(f => f.checked).map(f => f.value);
+  get("options").hidden = gains;
+  get("conditions").classList.toggle("global", !!scope);
+  get("labelsOption").hidden = !spatial;
+  get("guideText").textContent = spatial ? "Smooth surface" : "Frontier lines";
+  get("links").disabled = !scope && (!selected.includes("Bare") || selected.length < 2);
+  for (const f of filters) f.disabled = !!scope || (f.checked && selected.length === 1);
+  for (const b of buttons) b.setAttribute("aria-pressed", b.value === view);
+  get("hint").textContent = {
+    size: "Size views omit models of unknown size. Select Success vs tokens to include all $models models.",
+    tokens: "The frontier considers only success and tokens per attempt, including cached input.",
+    parameters: "The frontier considers only success and total parameters. Size views omit models of unknown size.",
+    gains: "Blue shows Tutorial and green shows Skill. Each bar compares the same model with Bare. Missing bars indicate unmeasured conditions."
+  }[view];
+  get("key").textContent = gains
+    ? "Models are ordered by the gain with Skill. Hover for token costs and pass counts."
+    : "◆ Pareto optimal " + (scope ? "across all runs" : "within each condition") +
+      "   ·   ● Dominated   ·   " + (spatial ? "Drag to rotate. " : "") +
+      "Hover for results." + (!get("guides").checked ? "" : spatial
+        ? " The surface smooths the best success within each budget. Only markers show measurements."
+        : " Dotted lines connect measured frontier points.");
+  const shown = data.filter(t => {
+    if (!gains && !scope && !selected.includes(t.name)) return false;
+    if (t.meta === "guide") return get("guides").checked;
+    if (t.meta === "link") return get("links").checked && !get("links").disabled;
+    return true;
+  });
+  if (spatial) {
+    const annotations = [];
+    if (get("labels").checked) {
+      for (const t of shown.filter(t => t.meta === "points")) {
+        t.text.forEach((text, i) => {
+          if (t.marker.symbol[i] === "diamond") annotations.push({
+            x:Math.log10(t.x[i]), y:t.y[i], z:t.z[i], text, showarrow:false, yshift:17,
+            font:{size:12, color:t.marker.color[i]}, bgcolor:"rgba(255,255,255,.88)"
+          });
+        });
+      }
+    }
+    layout.scene.annotations = annotations;
+  }
+  Plotly.react(plot, shown, layout, {displaylogo:false, responsive:true}).then(() => {
+    // Plotly's hoverinfo="skip" hides the tooltip but still blocks points behind
+    // translucent surfaces. Exclude only the guides from WebGL hit testing.
+    const scene = plot._fullLayout?.scene?._scene;
+    for (const trace of Object.values(scene?.traces ?? {})) {
+      if (trace.surface) trace.surface.drawPick = null;
+    }
+    placeLabels(plot);
+  });
+}
+for (const b of buttons) b.onclick = () => {view = b.value; render()};
+get("options").onchange = render;
+render();
+plot.on("plotly_relayout", () => placeLabels(plot));
+</script>
+</html>

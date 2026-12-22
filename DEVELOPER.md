@@ -17,7 +17,7 @@ finished until all seven agree.
 | a | **Theory** | `theory/main.tex` | The formal model — definitions, invariants, propositions. The ground truth of *what covmap means*. |
 | b | **Requirements** | `REQUIREMENTS.md` | Coarse capabilities the implementation must provide, each derived from and mapped to the theory (via the `reqmap` connection in this repo's own `.covmap/`). |
 | c | **Implementation** | `src/` (incl. `#[cfg(test)]` unit tests) | The Rust CLI and its unit tests. *What covmap does.* |
-| d | **Skill** | `SKILL.md` + `skill_playground/` | The agent-facing workflow guide and its fixture-based evaluation tasks (T1–T12). *How to drive covmap.* |
+| d | **Skill** | `SKILL.md` + `skill_playground/` | The agent-facing workflow guide, 14 baseline tasks and optional challenges. *How to drive covmap.* |
 | e | **Tutorial** | `tutorial/TUTORIAL.md` + `tutorial/run_tutorial.sh` | A guided end-to-end tour; the document defines the walkthrough and the derived script doubles as an integration test. *How covmap feels in practice.* |
 | f | **Glossary** | `GLOSSARY.md` | The shared vocabulary across the other artifacts, with cross-references to primary definitions. *What covmap's terms mean consistently.* |
 | g | **Version requests** | `VERSION.md` + `version/v*.md` | The lightweight release request and progress record. *Why work is proposed and where it stands.* |
@@ -93,8 +93,15 @@ start outside `SKILL.md` or `skill_playground/`:
 
 ```sh
 ./tutorial/run_tutorial.sh                 # integration test for artifact e
-./skill_playground/run_task.sh T1_initial_cover   # (and the other tasks you touched)
+python3 skill_playground/test_graders.py  # requires the release binary above
+uv run skill_playground/test_report.py    # comparisons and model selection
+uv run skill_playground/test_plot.py      # benchmark charts and Pareto frontiers
+uv run skill_playground/run.py --check --compare  # baseline, no model bill
+uv run skill_playground/run.py --check --compare C1 C2 C3  # challenges
 ```
+
+For a live evaluation of an affected task, see the
+[playground guide](skill_playground/README.md). These runs use provider credits.
 
 Self-consistency of the theory↔requirements map lives in this repo's own
 `.covmap/`; after editing `REQUIREMENTS.md` or `theory/main.tex`, verify

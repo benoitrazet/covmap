@@ -1,0 +1,30 @@
+model,parameters_b,condition,attempts,passes,tokens,mean_seconds,model_id,eval_id
+GPT-6 Luna,,bare,70,60,2190425,24.3343,openai/bedrock/gpt-6-luna,hTpqDTZz
+GPT-6 Luna,,skill,70,64,6167335,18.7635,openai/bedrock/gpt-6-luna,MAvJ5Srb
+Qwen3 Coder Next,80,bare,70,3,4230064,58.7879,openai-api/bedrock/qwen.qwen3-coder-next,9nPWQQFN
+Qwen3 Coder Next,80,skill,70,35,12746170,63.0749,openai-api/bedrock/qwen.qwen3-coder-next,SigtuRt6
+GPT-OSS 20B,21,bare,70,6,743610,9.2329,openai-api/bedrock/openai.gpt-oss-20b,Nhtg4AFF
+GPT-OSS 20B,21,skill,70,29,8833338,15.9514,openai-api/bedrock/openai.gpt-oss-20b,moMY5A4z
+GPT-OSS 120B,117,bare,70,10,1256905,10.4133,openai-api/bedrock/openai.gpt-oss-120b,dVP6BJy7
+GPT-OSS 120B,117,skill,70,26,8338409,13.8778,openai-api/bedrock/openai.gpt-oss-120b,HYMLJPFW
+Gemma 4 26B-A4B,25.2,bare,70,3,2840665,17.5196,openai-api/bedrock/google.gemma-4-26b-a4b,AjTDo6Bo
+Gemma 4 26B-A4B,25.2,skill,70,24,12929857,17.0409,openai-api/bedrock/google.gemma-4-26b-a4b,8xjt9H66
+Nemotron 3 Nano,30,bare,70,0,2234881,12.5738,openai-api/bedrock/nvidia.nemotron-nano-3-30b,Gy9tJV5P
+Nemotron 3 Nano,30,skill,70,8,8275567,13.8702,openai-api/bedrock/nvidia.nemotron-nano-3-30b,Y932gQaV
+Gemma 4 E2B,5.1,bare,70,1,266744,10.9727,openai-api/bedrock/google.gemma-4-e2b,6SSjaumf
+Gemma 4 E2B,5.1,skill,70,3,3131801,14.6563,openai-api/bedrock/google.gemma-4-e2b,THXKNm4f
+Gemma 4 31B,30.7,bare,70,20,1976750,33.392,openai-api/bedrock/google.gemma-4-31b,S7u3n5Tm
+Gemma 4 31B,30.7,tutorial,70,54,9106009,35.5315,openai-api/bedrock/google.gemma-4-31b,iMfXREgT
+Gemma 4 31B,30.7,skill,70,38,7940866,31.3631,openai-api/bedrock/google.gemma-4-31b,XGmwJygh
+Qwen3 32B,32.8,bare,70,12,1312529,10.6898,openai-api/bedrock/qwen.qwen3-32b,a4BYq7TF
+Qwen3 32B,32.8,tutorial,70,28,7729361,12.7186,openai-api/bedrock/qwen.qwen3-32b,7jTNWVMv
+Qwen3 32B,32.8,skill,70,20,7296519,13.853,openai-api/bedrock/qwen.qwen3-32b,S3LMqw6H
+Qwen3 Next 80B,80,bare,70,19,1595384,25.848,openai-api/bedrock/qwen.qwen3-next-80b-a3b-instruct,MBZu5cQX
+Qwen3 Next 80B,80,tutorial,70,48,8352105,25.2695,openai-api/bedrock/qwen.qwen3-next-80b-a3b-instruct,erGapyE6
+Qwen3 Next 80B,80,skill,70,36,8816297,34.8983,openai-api/bedrock/qwen.qwen3-next-80b-a3b-instruct,R5XiYCzr
+Nemotron 3 Super,120,bare,70,14,4283067,21.1784,openai-api/bedrock/nvidia.nemotron-super-3-120b,HxeZY7p9
+Nemotron 3 Super,120,tutorial,70,35,12969927,18.6265,openai-api/bedrock/nvidia.nemotron-super-3-120b,24JVBrnX
+Nemotron 3 Super,120,skill,70,43,12190074,20.4272,openai-api/bedrock/nvidia.nemotron-super-3-120b,3hdyBQwV
+MiniMax M2.5,230,bare,70,15,4772241,76.0659,openai-api/bedrock/minimax.minimax-m2.5,Ch7GXDik
+MiniMax M2.5,230,tutorial,70,48,11463090,47.6746,openai-api/bedrock/minimax.minimax-m2.5,VogjVaBY
+MiniMax M2.5,230,skill,70,45,9677184,51.8877,openai-api/bedrock/minimax.minimax-m2.5,JG7yg8kc

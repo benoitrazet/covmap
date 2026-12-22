@@ -46,6 +46,19 @@ RUN apt-get update \
     && rustup component add rustfmt clippy
 WORKDIR /covmap
 
+# Offline agent workspace. Fixture setup and grading use Bash, Python and Git.
+FROM debian:${DEBIAN_RELEASE}-slim AS playground
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends git python3 \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --create-home agent \
+    && install -d -o agent -g agent /work
+COPY --from=builder /covmap/target/release/covmap /usr/local/bin/covmap
+ENV COVMAP_BIN=/usr/local/bin/covmap
+WORKDIR /work
+USER agent
+CMD ["sleep", "infinity"]
+
 # ---------------------------------------------------------------------------
 # runtime — minimal image for end users. Last stage, so it is the default
 # build target (`docker build` with no --target produces this).

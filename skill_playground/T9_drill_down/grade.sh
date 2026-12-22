@@ -1,120 +1,39 @@
 #!/usr/bin/env bash
-set -uo pipefail
+set -eu
+cd spec
+python3 - <<'PY'
+import os
+import re
+import subprocess
 
-if [[ -z "${COVMAP_BIN:-}" || ! -x "$COVMAP_BIN" ]]; then
-  COVMAP_BIN="$(git -C "$(pwd)" rev-parse --show-toplevel 2>/dev/null)/covmap/target/release/covmap"
-fi
-if [[ ! -x "$COVMAP_BIN" ]]; then
-  echo "Cannot find covmap binary (set COVMAP_BIN)." >&2
-  exit 2
-fi
+text = re.sub(r"[\u2010-\u2015]", "-", os.environ.get("AGENT_ANSWER", "").casefold())
+answer = " ".join(text.replace("`", "").replace("*", "").split())
+def mentions(pattern):
+    return re.search(pattern, answer) is not None
 
-pass=0; fail=0
-check() {
-  local msg="$1"; shift
-  if "$@" >/dev/null 2>&1; then
-    echo "  PASS  $msg"; pass=$((pass+1))
-  else
-    echo "  FAIL  $msg"; fail=$((fail+1))
-  fi
+create = r"(impl-create|create-fn|create_widget|create[- ]handler)"
+delete = r"(impl-delete|delete-fn|delete_widget|delet(?:e|ion)[- ]handler)"
+error_contract = r"(auth-errors|errors\.md|error[- ]contract)"
+hub = r"\b(fan[- ]?in(?: hub)?|hub)\b"
+# Periods inside a source location such as handlers.rs:8..18 stay in the sentence.
+within_sentence = r"(?:[^.!?]|\.(?=[\w.]))"
+checks = {
+    "DELETE handler and its source location": mentions(delete) and mentions(r"handlers\.rs.{0,35}\b19\b"),
+    "POST maps to the create handler": mentions(r"\bpost\b.{0,180}" + create) or mentions(create + r".{0,100}\bpost\b"),
+    "DELETE maps to the delete handler": mentions(r"\bdelete\b.{0,180}" + delete) or mentions(delete + r".{0,100}\bdelete\b"),
+    "identifies both authentication endpoints": mentions(r"\bpost\b") and mentions(r"\bdelete\b") and mentions(r"auth|bearer|scope"),
+    "identifies the shared create-handler hub": mentions(error_contract) and (
+        mentions(hub + r"\W+(?:(?:is|at|the|a|shared|implementation|segment|handler)\W+){0,6}" + create)
+        or mentions(create + within_sentence + r"{0,65}\b(hub|fan[- ]?in|two incoming)\b")
+        or mentions(r"\b(both|two)\b" + within_sentence + r"{0,80}\b(map|target|point|link)\w*\b"
+                    + within_sentence + r"{0,30}" + create)),
+    "explains authentication errors precede request validation": mentions(r"auth|credential")
+        and mentions(r"fail|reject|error|invalid|unauth") and mentions(r"(before|prior to|ahead of).{0,80}validat|validat.{0,60}(only after|after)"),
+    "map passes integrity verification": subprocess.run([os.environ["COVMAP_BIN"], "fsck"]).returncode == 0,
 }
-
-echo "== T9 bounded drill-down + label lens =="
-
-# The map instantiated: 5 links, drift-free, endpoints resolve.
-check "fsck passes (spec)" bash -c "cd spec && \"$COVMAP_BIN\" fsck"
-check "apimap has 5 links" bash -c "
-  [[ \$( ( cd spec && \"$COVMAP_BIN\" ls-links apimap | wc -l ) ) -eq 5 ]]
-"
-
-# (1) Multi-region listing returns both files once in covering order.
-check "multi-region ls includes api.md and errors.md without duplicates" bash -c "
-  cd spec
-  out=\$(\"$COVMAP_BIN\" ls -l main errors.md api.md:18..24 api.md:20..24)
-  [[ \$(printf '%s\n' \"\$out\" | wc -l | tr -d ' ') -eq 2 ]] \
-    && [[ \$(printf '%s\n' \"\$out\" | grep -c 'api.md') -eq 1 ]] \
-    && [[ \$(printf '%s\n' \"\$out\" | grep -c 'errors.md') -eq 1 ]] \
-    && ! printf '%s\n' \"\$out\" | grep -q 'api.md:1..4'
-"
-
-# (2) Single-segment drill-down resolves the DELETE mapping: show of the
-# spec-delete segment names its handler and the handler's location.
-check "show @spec-delete resolves to the delete handler" bash -c "
-  cd spec && \"$COVMAP_BIN\" show main:@spec-delete | grep -q 'impl-delete\|handlers.rs:19'
-"
-check "show @spec-delete lists exactly one outgoing link" bash -c "
-  cd spec && \"$COVMAP_BIN\" show main:@spec-delete | grep -q '1 outgoing'
-"
-check "show @spec-delete includes content by default" bash -c "
-  cd spec && \"$COVMAP_BIN\" show main:@spec-delete | grep -q '^--- content @spec-delete ---'
-"
-
-# (3) The label lens returns BOTH auth endpoints, each with its mapping.
-check "label lens finds the two auth endpoints" bash -c "
-  cd spec
-  out=\$(\"$COVMAP_BIN\" show --label auth main)
-  echo \"\$out\" | grep -q 'spec-post' && echo \"\$out\" | grep -q 'spec-delete'
-"
-check "label lens resolves auth endpoints to their handlers" bash -c "
-  cd spec
-  out=\$(\"$COVMAP_BIN\" show --label auth main)
-  echo \"\$out\" | grep -q 'impl-create\|handlers.rs:8' \
-    && echo \"\$out\" | grep -q 'impl-delete\|handlers.rs:19'
-"
-check "label lens remains compact by default" bash -c "
-  cd spec && ! \"$COVMAP_BIN\" show --label auth main | grep -q '^--- content '
-"
-
-# (4) status surfaces cardinality and participation counts for each side.
-check "status reports apimap counts on separate side rows" bash -c "
-  out=\$(cd spec && \"$COVMAP_BIN\" status)
-  printf '%s\n' \"\$out\" | grep -qxF '  apimap  main -> impl:main  links:5, 0 broken' \
-    && printf '%s\n' \"\$out\" | grep -qxF '    source: files:2, segments:6, linked:5' \
-    && printf '%s\n' \"\$out\" | grep -qxF '    target: files:1, segments:5, linked:4'
-"
-check "show reports the same counts on separate side rows" bash -c "
-  cd spec
-  out=\$(\"$COVMAP_BIN\" show apimap)
-  printf '%s\n' \"\$out\" | grep -qxF 'apimap  main -> impl:main  links:5' \
-    && printf '%s\n' \"\$out\" | grep -qxF '  source: files:2, segments:6, linked:5' \
-    && printf '%s\n' \"\$out\" | grep -qxF '  target: files:1, segments:5, linked:4'
-"
-
-# (5) region view resolves the mapping for a file slice.
-check "region show resolves a link" bash -c "
-  cd spec && \"$COVMAP_BIN\" show main:api.md:18..24 | grep -q '\\->'
-"
-check "region show includes source content by default" bash -c "
-  cd spec && \"$COVMAP_BIN\" show main:api.md:18..24 | grep -q '^--- content '
-"
-check "region --no-content retains relationships without content" bash -c "
-  cd spec
-  out=\$(\"$COVMAP_BIN\" show main:api.md:18..24 --no-content)
-  printf '%s\n' \"\$out\" | grep -q '\\->' \
-    && ! printf '%s\n' \"\$out\" | grep -q '^--- content '
-"
-
-# (6) Connection review reports the resolved hub and wraps the long note.
-check "connection review reports the create-handler fan-in hub" bash -c "
-  cd spec
-  out=\$(\"$COVMAP_BIN\" show apimap)
-  printf '%s\n' \"\$out\" | grep -q 'degree max-out 1, max-in 2' \
-    && printf '%s\n' \"\$out\" | grep -q 'fan-in:' \
-    && printf '%s\n' \"\$out\" | grep -q '2 <- create-fn handlers.rs:8..18'
-"
-check "connection review wraps the error-contract note" bash -c "
-  cd spec
-  out=\$(\"$COVMAP_BIN\" show apimap)
-  printf '%s\n' \"\$out\" | grep -q '^    Authentication failures from the shared error contract' \
-    && printf '%s\n' \"\$out\" | grep -q '^    create handler before request validation continues'
-"
-
-# The label lens is the intended tool: an agent must not have needed to
-# mutate anything. Covering is intact (6 segments, five names present).
-check "spec covering still has 6 segments" bash -c "
-  [[ \$( ( cd spec && \"$COVMAP_BIN\" ls main | wc -l ) ) -eq 6 ]]
-"
-
-echo
-echo "$pass passed, $fail failed"
-exit $(( fail > 0 ? 1 : 0 ))
+for label, passed in checks.items():
+    print(f"  {'PASS' if passed else 'FAIL'}  {label}")
+passed = sum(checks.values())
+print(f"{passed} passed, {len(checks) - passed} failed")
+raise SystemExit(passed != len(checks))
+PY
