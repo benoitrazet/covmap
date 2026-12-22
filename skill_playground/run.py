@@ -2,7 +2,7 @@
 # requires-python = ">=3.11"
 # dependencies = ["inspect-ai==0.3.292", "openai==3.60.0"]
 # ///
-"""Run the covmap skill evaluation. See README.md for the task file contract."""
+"""Compare bare, tutorial and skill conditions on covmap tasks."""
 
 import argparse
 import hashlib
@@ -22,19 +22,28 @@ from inspect_ai.tool import Tool, ToolError, tool
 from inspect_ai.util import LimitExceededError, sample_limits, sandbox
 
 from bedrock_check import DEFAULT_MODEL, add_model_options, playground_model, reasoning_effort
-from report import LOG_DIR, comparison, print_run, successful_commands
+from report import BASELINE, CONDITIONS, LOG_DIR, comparison, print_run, successful_commands
 
 HERE = Path(__file__).resolve().parent
-SKILL = HERE.parent / "SKILL.md"
-TASKS = sorted(HERE.glob("T[0-9]*_*/PROMPT.md"), key=lambda p: int(p.parent.name[1:].split("_")[0]))
+DOCUMENTS = {"tutorial": HERE.parent / "tutorial/TUTORIAL.md", "skill": HERE.parent / "SKILL.md"}
+RECENT_MODELS = {
+    DEFAULT_MODEL: "low",
+    "openai-api/bedrock/openai.gpt-oss-20b": "low",
+    "openai-api/bedrock/openai.gpt-oss-120b": "low",
+    "openai-api/bedrock/qwen.qwen3-coder-next": None,
+    "openai-api/bedrock/google.gemma-4-26b-a4b": None,
+    "openai-api/bedrock/nvidia.nemotron-nano-3-30b": None,
+    "openai-api/bedrock/google.gemma-4-e2b": None,
+}
+CHALLENGES = list(HERE.glob("C[0-9]*_*/PROMPT.md"))
 
 
-def suite_digest() -> str:
+def suite_digest(selected: list[Path]) -> str:
     root = HERE.parent
     paths = [root / name for name in ("Cargo.toml", "Cargo.lock", "Dockerfile")]
     paths.extend((root / "src").rglob("*.rs"))
     paths.extend([Path(__file__), HERE / "compose.yaml", HERE / "bedrock_check.py", HERE / "report.py"])
-    for prompt in TASKS:
+    for prompt in selected:
         paths.extend([prompt, *prompt.parent.glob("*.sh"), *(prompt.parent / "fixture").rglob("*")])
     digest = hashlib.sha256()
     for path in sorted(paths):
@@ -110,14 +119,29 @@ async def next_turn(state: AgentState) -> bool:
     return True
 
 
+def instructions(condition: str, documents: dict[str, str]) -> str:
+    prompt = "Complete the user's task in /work. Use the tools, then report the result."
+    if condition != "bare":
+        prompt += "\n\nUse the following covmap reference to complete the task.\n\n" + documents[condition]
+    return prompt
+
+
+def verify_delivery(condition: str, documents: dict[str, str], calls: list[ModelEvent]) -> None:
+    expected = set() if condition == "bare" else {condition}
+    if not calls:
+        raise RuntimeError("No model inputs to verify.")
+    for call in calls:
+        present = {name for name, content in documents.items()
+                   if any(msg.role == "system" and content in msg.text for msg in call.input)}
+        if present != expected:
+            raise RuntimeError(f"Expected {condition} condition, found documents {sorted(present)}.")
+
+
 @scorer(metrics=[accuracy()])
-def grade(skill: str | None, check_isolation: bool = False):
+def grade(condition: str, documents: dict[str, str], check_isolation: bool = False):
     async def score(state, target):
-        if skill is not None:
-            calls = [event for event in transcript().events if isinstance(event, ModelEvent)]
-            if not calls or any(not any(msg.role == "system" and skill in msg.text for msg in call.input)
-                                for call in calls):
-                raise RuntimeError("The complete SKILL.md was missing from a model input.")
+        calls = [event for event in transcript().events if isinstance(event, ModelEvent)]
+        verify_delivery(condition, documents, calls)
         if state.output.stop_reason == "model_length":
             raise RuntimeError("The model context window could not fit the evaluation input.")
         # One line per successful operation, even when a rationale contains paragraphs.
@@ -164,10 +188,14 @@ def positive(raw: str) -> int:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     add_model_options(parser, multiple=True)
-    parser.add_argument("tasks", nargs="*", help="Task IDs or names, e.g. T1 T9. Default: all.")
+    parser.add_argument("tasks", nargs="*", help="Task IDs or names, e.g. T1 T9 or C1 C2 C3. Default: baseline only.")
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--compare", action="store_true", help="Run both conditions and save a paired report.")
-    mode.add_argument("--without-skill", action="store_true", help="Omit the skill from the system prompt for a control run.")
+    mode.add_argument("--compare", action="store_true", help="Run bare, tutorial and skill for each model.")
+    mode.add_argument("--condition", choices=CONDITIONS, default="skill", help="Single condition (default: skill).")
+    mode.add_argument("--without-skill", dest="condition", action="store_const", const="bare",
+                      help="Alias for --condition bare.")
+    parser.add_argument("--recent-models", action="store_true",
+                        help="Include the recent Bedrock models alongside any explicit --model values.")
     parser.add_argument("--check", action="store_true", help="Test isolation, setup and grading with a no-action mock model.")
     parser.add_argument("--turns", type=positive, default=24)
     parser.add_argument("--tokens", type=positive, default=300_000, help="Cumulative input and output per attempt.")
@@ -178,22 +206,27 @@ def main() -> None:
     parser.add_argument("--max-samples", type=positive, default=2,
                         help="Attempts running at once, each in its own container.")
     args = parser.parse_args()
-    by_name = {key: p for p in TASKS for key in (p.parent.name, p.parent.name.split("_")[0])}
+    by_name = {key: p for p in BASELINE + CHALLENGES for key in (p.parent.name, p.parent.name.split("_")[0])}
     if unknown := set(args.tasks) - by_name.keys():
         parser.error(f"Unknown tasks: {', '.join(sorted(unknown))}")
-    selected = list(dict.fromkeys(by_name[key] for key in args.tasks)) if args.tasks else TASKS
-    skill = None if args.without_skill else SKILL.read_bytes().decode("utf-8")
-    if skill is not None and not skill.strip():
-        parser.error("SKILL.md is empty.")
-    if args.check and args.model:
-        parser.error("--check uses a mock model. Omit --model.")
-    models = args.model or [DEFAULT_MODEL]
+    selected = list(dict.fromkeys(by_name[key] for key in args.tasks)) if args.tasks else BASELINE
+    if args.check and (args.model or args.recent_models):
+        parser.error("--check uses a mock model. Omit --model and --recent-models.")
+    models = list(RECENT_MODELS if args.recent_models else ()) + (args.model or [])
+    if not models:
+        models = [DEFAULT_MODEL]
     if len(set(models)) != len(models):
         parser.error("Each --model must be distinct. Use --epochs for repetitions.")
+    documents = {}
+    for label, path in DOCUMENTS.items():
+        documents[label] = path.read_bytes().decode("utf-8")
+        if not documents[label].strip():
+            parser.error(f"{path.name} is empty.")
+    conditions = CONDITIONS if args.compare else [args.condition]
     paths = []
     for name in models:
-        for prompt_skill in ([None, skill] if args.compare else [skill]):
-            paths.append(run_condition(args, name, selected, prompt_skill))
+        for condition in conditions:
+            paths.append(run_condition(args, name, selected, condition, documents))
     if args.compare:
         report = comparison(paths)
         output = paths[0].with_suffix(".md")
@@ -202,23 +235,24 @@ def main() -> None:
         print(f"Saved comparison to {output}")
 
 
-def run_condition(args, name: str, selected: list[Path], skill: str | None) -> Path:
-    instructions = "Complete the user's task in /work. Use the tools, then report the result."
-    if skill is not None:
-        instructions += "\n\nUse the following covmap skill to complete the task.\n\n" + skill
+def run_condition(args, name: str, selected: list[Path], condition: str, documents: dict[str, str]) -> Path:
+    effort = args.reasoning_effort
+    if args.recent_models and effort is None:
+        effort = RECENT_MODELS.get(name)
     task = Task(
         name="covmap_playground",
         dataset=[sample(prompt) for prompt in selected],
         sandbox=("docker", str(HERE / "compose.yaml")),
-        solver=react(prompt=instructions, tools=[command(), write_include()], submit=False,
+        solver=react(prompt=instructions(condition, documents), tools=[command(), write_include()], submit=False,
                      on_continue=next_turn, retry_refusals=0),
-        scorer=grade(skill, check_isolation=args.check), epochs=args.epochs, turn_limit=args.turns, token_limit=args.tokens,
+        scorer=grade(condition, documents, check_isolation=args.check),
+        epochs=args.epochs, turn_limit=args.turns, token_limit=args.tokens,
         time_limit=args.seconds, fail_on_error=False,
         config=GenerateConfig(max_tokens=args.output_tokens, max_tool_output=16000,
-                              reasoning_effort=reasoning_effort(name, args.reasoning_effort), max_retries=0),
-        metadata={"skill": hashlib.sha256(skill.encode()).hexdigest() if skill is not None else "without",
-                  "skill_delivery": "system prompt" if skill is not None else "none",
-                  "suite": suite_digest(), "tasks": [p.parent.name for p in selected]},
+                              reasoning_effort=reasoning_effort(name, effort), max_retries=0),
+        metadata={"condition": condition, "delivery": "none" if condition == "bare" else "system prompt",
+                  "documents": {k: hashlib.sha256(v.encode()).hexdigest() for k, v in documents.items()},
+                  "suite": suite_digest(selected), "tasks": [p.parent.name for p in selected]},
     )
     # Inspect starts the attempt clock after the container is up and gives grading half the
     # time limit again. Twice the limit covers both, so the timer only fires on a leftover container.

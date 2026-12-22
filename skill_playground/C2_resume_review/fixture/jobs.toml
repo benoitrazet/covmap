@@ -1,0 +1,10 @@
+[billing]
+max_retries = 2
+[catalog]
+max_attempts = 3
+[delivery]
+max_retries = 3
+[exports]
+max_attempts = 4
+[search]
+max_retries = 1

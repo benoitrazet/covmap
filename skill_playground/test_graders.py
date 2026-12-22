@@ -1,4 +1,4 @@
-"""Regression cases from saved attempts. Run after cargo build --release."""
+"""Regression cases and challenge solutions. Run after cargo build --release."""
 
 import os
 import shutil
@@ -84,6 +84,58 @@ class GraderTests(unittest.TestCase):
                     self.covmap("iter", "review", "next")
                     self.covmap("iter", "review", "done", "-m", note)
                 self.grade("5/5 resolved", expected)
+
+    def test_migrate_links(self):
+        self.fixture("C1")
+        self.covmap("name", "main:@place-order", "submit-order")
+        self.covmap("name", "main:@reserve", "hold-stock", repo="worker")
+        for source, target in [("@place-order", "@reserve"), ("@place-order", "@notify"),
+                               ("@replace", "@reserve")]:
+            self.covmap("rm", "link", "fulfillment", source, target)
+        self.covmap("link", "fulfillment", "@submit-order", "@notify", "-m", "Send the initial receipt.")
+        self.covmap("link", "fulfillment", "@replace", "@hold-stock", "-m", "Reserve a second shipment.")
+        pair = ("link", "fulfillment", "@submit-order", "@hold-stock", "-m", "Hold stock before charging.")
+        self.covmap(*pair)
+        self.grade("All links resolve", expected=1)  # Missing second paragraph.
+        self.covmap(*pair, "-m", "See checkout case 41.")
+        self.covmap("annotate", "main:@submit-order", "-m", "Checked")
+        self.grade("All links resolve")
+
+    def test_resume_review(self):
+        self.fixture("C2")
+
+        def review(*args):
+            self.covmap("iter", "release", *args, repo=".")
+
+        review("done", "-m", "FAIL")
+        review("next")
+        review("done", "-m", "FAIL")
+        review("next")
+        review("done", "-m", "PASS")
+        review("finished")
+        self.grade("delivery, exports", expected=1)  # The skipped job still needs a verdict.
+        review("rewind", "@catalog")
+        review("next")
+        review("done", "-m", "PASS")
+        self.grade("catalog, search", expected=1)  # These are the live failures.
+        self.grade("exports, delivery")
+
+    def test_duplicate_clauses(self):
+        self.fixture("C3")
+
+        def contracts(*args):
+            self.covmap(*args, repo="contracts")
+
+        for client, column in [("web", 28), ("batch", 26)]:
+            contracts("split", f"main:{client}.md", f"2:{column}")
+            contracts("name", f"main:{client}.md:2:{column}", f"{client}-retry")
+        contracts("link", "clients", "@batch-retry", "@retry-worker")
+        contracts("link", "clients", "@web-retry", "@retry-worker")
+        self.grade("Four links", expected=1)  # Same clause bytes, wrong function.
+        contracts("rm", "link", "clients", "@web-retry", "@retry-worker")
+        contracts("link", "clients", "@web-retry", "@retry-browser")
+        contracts("annotate", "main:@batch-retry", "-m", "Checked")
+        self.grade("Four links")
 
 
 if __name__ == "__main__":

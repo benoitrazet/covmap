@@ -46,8 +46,12 @@ def playground_model(name: str):
     if not re.fullmatch(r"[a-z]{2}(?:-[a-z0-9]+)+-\d+", region):
         raise SystemExit("Set AWS_REGION to a valid AWS region name.")
     if name.startswith("openai-api/bedrock/"):
+        # Gemma 4's route rejects optional arguments (command.cwd) in strict mode.
+        gemma4 = name.startswith("openai-api/bedrock/google.gemma-4-")
+        route = "openai/v1" if gemma4 else "v1"
         return get_model(name, api_key=key, api_key_var="AWS_BEARER_TOKEN_BEDROCK",
-                         base_url=f"https://bedrock-mantle.{region}.api.aws/v1")
+                         strict_tools=not gemma4,
+                         base_url=f"https://bedrock-mantle.{region}.api.aws/{route}")
     return get_model(name, api_key=key, aws_region=region)
 
 
